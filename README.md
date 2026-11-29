@@ -30,6 +30,21 @@ Mit Mitreisenden gleichst du über **eine Datei in einem geteilten iCloud-Drive-
 
 Neue Einträge beider Seiten werden zusammengeführt, Löschungen werden mit übertragen. Wurde derselbe Eintrag auf beiden Geräten geändert, gewinnt die neuere Änderung. Vor jedem Laden legt die App eine Sicherheitskopie an (die letzten 3 bleiben erhalten). Wer allein reist, nutzt die Datei einfach als Sicherung.
 
+## GPS-Tracker
+
+- Zeichnet alle 75 m oder spätestens alle 5 Minuten einen Punkt auf. Werte, die ungenauer als 150 m sind, werden verworfen. Das funktioniert auch ohne Internet.
+- Während der Aufzeichnung zeigt eine Anzeige die GPS-Genauigkeit, wann der letzte Punkt gespeichert wurde und eine Warnung, wenn kein Signal da ist.
+- **Web-Apps bekommen kein GPS, solange der Bildschirm gesperrt ist oder eine andere App läuft.** Das gilt auf dem iPhone und auf Android. Deshalb hält Wegspur den Bildschirm wach (Option beim Start). Pausen werden erkannt und gemeldet, und die Lücke wird auf der Karte gestrichelt gezeichnet.
+- iPhone: Einstellungen → Datenschutz & Sicherheit → Ortungsdienste → Safari-Websites → „Beim Verwenden der App“ und „Genauer Standort“.
+- Android: Standort für Chrome erlauben, „Genaue Position“ an, Energiesparmodus aus.
+
+## Android
+
+- Mit Chrome öffnen und über den Hinweis „Installieren“ (oder Menü ⋮ → „App installieren“) als App einrichten.
+- Abgleich über einen **geteilten Google-Drive-Ordner** (iCloud Drive gibt es auf Android nicht): „Speichern“ legt die Datei in „Downloads“. Von dort in den Drive-Ordner hochladen und die alte Datei ersetzen. „Laden“ öffnet die Dateiauswahl, dort links „Drive“ wählen.
+- Gemischt iPhone + Android: ebenfalls Google Drive. Auf dem iPhone die Google-Drive-App installieren, dann erscheint Drive in der Dateien-App.
+- Android entfernt beim Auswählen von Fotos oft die Ortsdaten. Dann nimmt Wegspur den aktuellen Standort.
+
 ## Wichtig auf dem iPhone
 
 Wegspur über **Safari → Teilen → „Zum Home-Bildschirm“** installieren. Nur dann behält iOS die Daten dauerhaft. Reine Safari-Tabs dürfen nach einigen Tagen ohne Nutzung gelöscht werden.
@@ -43,7 +58,7 @@ Zum lokalen Ausprobieren: `cd docs && python3 -m http.server 8000` → http://lo
 
 ## Ehrliche Grenzen
 
-- **GPS im Hintergrund:** Web-Apps bekommen kein GPS, solange sie im Hintergrund sind. Der Tracker zeichnet nur auf, während die App offen ist (Option „Bildschirm wachhalten“).
+- **GPS im Hintergrund:** gibt es für Web-Apps nicht (siehe GPS-Tracker). Echtes Hintergrund-Tracking ginge nur mit einer nativen App.
 - **Abgleich ist nicht live:** Änderungen sieht die andere Person erst, wenn du speicherst und sie lädt.
 - **Größe der Abgleich-Datei:** Fotos werden auf 1600 px verkleinert, das sind etwa 250–400 KB pro Foto. 200 Fotos ergeben eine Datei von rund 70 MB.
 

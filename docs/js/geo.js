@@ -128,10 +128,11 @@ const LS_QUEUE = 'wegspur.trackQueue';
 
 export function createTracker(store, onChange = () => {}) {
   let watchId = null, flushTimer = null, wakeLock = null;
-  let last = null;
-  const state = () => JSON.parse(localStorage.getItem(LS_STATE) || 'null');
-  const queue = () => JSON.parse(localStorage.getItem(LS_QUEUE) || '[]');
-  const setQueue = q => localStorage.setItem(LS_QUEUE, JSON.stringify(q));
+  const state = () => { try { return JSON.parse(localStorage.getItem(LS_STATE) || 'null'); } catch { return null; } };
+  const save = s => { try { localStorage.setItem(LS_STATE, JSON.stringify(s)); } catch {} };
+  const queue = () => { try { return JSON.parse(localStorage.getItem(LS_QUEUE) || '[]'); } catch { return []; } };
+  const setQueue = q => { try { localStorage.setItem(LS_QUEUE, JSON.stringify(q)); } catch {} };
+  let last = state()?.lastPoint || null;
 
   async function flush() {
     const q = queue();
@@ -141,51 +142,90 @@ export function createTracker(store, onChange = () => {}) {
     try {
       for (const [tripId, pts] of Object.entries(byTrip)) await store.addTrackPoints(tripId, pts);
       setQueue(queue().slice(q.length));
-    } catch (e) { console.warn('Track-Upload später erneut', e); }
+    } catch (e) { console.warn('Track-Speichern später erneut', e); }
   }
 
   function onPos(p) {
     const s = state(); if (!s) return;
-    const pt = { trip_id: s.tripId, lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy), recorded_at: new Date(p.timestamp).toISOString() };
-    if (pt.accuracy > 150) return; // zu ungenau
-    if (last) {
+    s.lastFixAt = new Date().toISOString();
+    s.lastAcc = Math.round(p.coords.accuracy);
+    s.error = null;
+    const pt = { trip_id: s.tripId, lat: p.coords.latitude, lng: p.coords.longitude, accuracy: s.lastAcc, recorded_at: new Date(p.timestamp || Date.now()).toISOString() };
+    let keep = pt.accuracy <= 150; // zu ungenau → nur Status aktualisieren
+    if (keep && last) {
       const dist = distanceM(last, pt);
       const secs = (Date.parse(pt.recorded_at) - Date.parse(last.recorded_at)) / 1000;
-      if (dist < CONFIG.TRACK_MIN_DISTANCE_M && secs < CONFIG.TRACK_MIN_INTERVAL_S) return;
-      if (dist < 10) return; // Stillstand nicht doppelt speichern
+      if (dist < CONFIG.TRACK_MIN_DISTANCE_M && secs < CONFIG.TRACK_MIN_INTERVAL_S) keep = false;
+      if (dist < 10) keep = false; // Stillstand nicht doppelt speichern
     }
-    last = pt;
-    setQueue([...queue(), pt]);
-    s.points = (s.points || 0) + 1; s.lastAt = pt.recorded_at;
-    localStorage.setItem(LS_STATE, JSON.stringify(s));
-    if (queue().length >= 10) flush();
-    onChange(s);
+    if (keep) {
+      last = pt;
+      setQueue([...queue(), pt]);
+      s.points = (s.points || 0) + 1; s.lastAt = pt.recorded_at;
+      s.lastPoint = { lat: pt.lat, lng: pt.lng, recorded_at: pt.recorded_at };
+    }
+    save(s);
+    if (keep && queue().length >= 10) flush();
+    onChange(s, keep ? 'point' : 'fix');
+  }
+
+  function onErr(e) {
+    const s = state(); if (!s) return;
+    s.error = e.code === 1 ? 'denied' : e.code === 2 ? 'unavailable' : 'timeout';
+    save(s); onChange(s, 'error');
   }
 
   async function lockScreen() {
-    try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* optional */ }
+    try {
+      if (wakeLock && !wakeLock.released) return;
+      wakeLock = await navigator.wakeLock?.request('screen');
+    } catch { /* nicht unterstützt oder abgelehnt */ }
   }
 
   function begin() {
-    if (watchId !== null || !navigator.geolocation) return;
-    watchId = navigator.geolocation.watchPosition(onPos, e => console.warn('GPS', e.message), { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+    if (!navigator.geolocation) return;
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+    clearInterval(flushTimer);
     flushTimer = setInterval(flush, 30000);
   }
 
+  // Pausen erkennen: Bildschirm aus / andere App → Browser liefert kein GPS mehr
+  function noteResume(fromIso) {
+    const s = state(); if (!s || !fromIso) return;
+    const minutes = Math.round((Date.now() - Date.parse(fromIso)) / 60000);
+    s.hiddenAt = null;
+    if (minutes >= 2) s.lastPause = { from: fromIso, minutes };
+    save(s);
+    begin(); // Android/Chrome beendet die GPS-Abfrage teils im Hintergrund → neu starten
+    if (s.keepAwake) lockScreen();
+    onChange(s, 'resume', minutes);
+  }
+
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state()) { flush(); if (state().keepAwake) lockScreen(); }
-    else flush();
+    const s = state();
+    if (!s) return;
+    if (document.visibilityState === 'hidden') { s.hiddenAt = new Date().toISOString(); save(s); flush(); }
+    else { flush(); noteResume(s.hiddenAt); }
   });
+  window.addEventListener('pagehide', () => { const s = state(); if (s && !s.hiddenAt) { s.hiddenAt = new Date().toISOString(); save(s); } });
   window.addEventListener('online', flush);
 
   return {
     get state() { return state(); },
-    resume() { if (state()) { begin(); flush(); } },
+    get wakeLockSupported() { return 'wakeLock' in navigator; },
+    resume() {
+      const s = state(); if (!s) return;
+      begin(); flush();
+      // App wurde geschlossen oder neu geladen, während der Tracker lief
+      const since = s.hiddenAt || s.lastFixAt;
+      if (since) noteResume(since); else if (s.keepAwake) lockScreen();
+    },
     start(tripId, tripTitle, keepAwake = false) {
-      localStorage.setItem(LS_STATE, JSON.stringify({ tripId, tripTitle, since: new Date().toISOString(), points: 0, keepAwake }));
+      save({ tripId, tripTitle, since: new Date().toISOString(), points: 0, keepAwake });
       last = null; begin();
       if (keepAwake) lockScreen();
-      onChange(state());
+      onChange(state(), 'start');
     },
     async stop() {
       if (watchId !== null) navigator.geolocation.clearWatch(watchId);
@@ -194,7 +234,8 @@ export function createTracker(store, onChange = () => {}) {
       wakeLock = null;
       await flush();
       localStorage.removeItem(LS_STATE);
-      onChange(null);
+      last = null;
+      onChange(null, 'stop');
     },
     flush,
   };

@@ -22,10 +22,64 @@ const LOCAL = store.mode === 'local';        // Offline-Reisebegleiter
 let companions = 0;                          // Anzahl Mitreisende aus dem Abgleich
 const canEdit = row => LOCAL || row?.owner_id === me?.id;
 const editableTrips = () => store.listTrips(LOCAL ? {} : { ownerId: me.id });
-const tracker = geo.createTracker(store, st => {
-  const info = document.getElementById('trk-info');
-  if (info && st) info.innerHTML = `${esc(st.tripTitle)}<br>${st.points || 0} Punkte`;
+const tracker = geo.createTracker(store, (st, kind, minutes) => {
+  refreshTrackerUi();
+  if (kind === 'resume' && minutes >= 2) {
+    toast(`Aufzeichnung war ${minutes} Min. pausiert (Bildschirm aus oder andere App). Die Lücke wird gestrichelt gezeichnet.`, 6500);
+  }
+  if (kind === 'error' && st?.error === 'denied') toast('Kein Standortzugriff – bitte in den Einstellungen erlauben.', 5000);
 });
+
+// ---------- Tracker-Statusanzeige ----------
+function trackerStatus(st) {
+  if (!st) return { level: 'off', text: '' };
+  const age = iso => iso ? (Date.now() - Date.parse(iso)) / 1000 : Infinity;
+  const short = secs => secs < 60 ? `${Math.max(1, Math.round(secs))} s` : secs < 3600 ? `${Math.round(secs / 60)} Min.` : `${Math.round(secs / 3600)} Std.`;
+  if (st.error === 'denied') return { level: 'bad', text: 'Kein Standortzugriff – in den Einstellungen erlauben' };
+  const fix = age(st.lastFixAt);
+  if (fix === Infinity) return { level: 'warn', text: st.error ? 'Kein GPS-Signal – unter freiem Himmel klappt es besser' : 'Suche GPS-Signal …' };
+  if (fix > 90) return { level: 'warn', text: `Kein GPS-Signal seit ${short(fix)}` };
+  const acc = st.lastAcc != null ? `GPS ±${st.lastAcc} m` : 'GPS aktiv';
+  const pt = st.lastAt ? `letzter Punkt vor ${short(age(st.lastAt))}` : 'noch kein Punkt – erst nach etwas Bewegung';
+  return { level: st.lastAcc > 150 ? 'warn' : 'ok', text: `${acc} · ${pt}` };
+}
+
+function trackerPanel(st) {
+  if (!st) return '';
+  const s = trackerStatus(st);
+  const pause = st.lastPause && (Date.now() - Date.parse(st.lastPause.from)) < 6 * 3600000
+    ? `<div class="trk-pause">Zuletzt ${st.lastPause.minutes} Min. pausiert (${esc(fmtTime(st.lastPause.from))} Uhr)</div>` : '';
+  return `<div class="trk-panel lvl-${s.level}" data-trk-panel>
+    <div class="trk-head"><span class="trk-dot"></span><b>Tracker läuft</b><span class="trk-trip">${esc(st.tripTitle)}</span></div>
+    <div class="trk-status" data-trk-status>${esc(s.text)}</div>
+    <div class="trk-meta">${st.points || 0} Punkte · seit ${esc(fmtTime(st.since))} Uhr${st.keepAwake ? (tracker.wakeLockSupported ? ' · Bildschirm bleibt an' : ' · Wachhalten nicht unterstützt') : ''}</div>
+    ${pause}
+    <div class="trk-tip">${esc(trackerTip())}</div>
+    <div class="row" style="margin-top:10px"><a class="btn ghost" href="#/reise/${st.tripId}">Zur Reise</a><button class="btn danger" data-trk-stop>Stoppen</button></div>
+  </div>`;
+}
+
+function trackerTip() {
+  if (isAndroid) return 'App geöffnet und Bildschirm an lassen – bei gesperrtem Bildschirm pausiert Chrome das GPS.';
+  return 'App geöffnet und Bildschirm an lassen – bei gesperrtem Bildschirm pausiert das iPhone das GPS.';
+}
+
+function refreshTrackerUi() {
+  const panel = $('[data-trk-panel]');
+  if (panel) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = trackerPanel(tracker.state);
+    if (tmp.firstElementChild) panel.replaceWith(tmp.firstElementChild); else panel.remove();
+  }
+  const info = document.getElementById('trk-info');
+  const st = tracker.state;
+  if (info && st) info.textContent = `${st.points || 0} Punkte`;
+}
+document.addEventListener('click', async e => {
+  if (!e.target.closest('[data-trk-stop]')) return;
+  await tracker.stop(); toast('Tracker gestoppt – Route gespeichert'); route();
+});
+setInterval(() => { if (tracker.state && document.visibilityState === 'visible') refreshTrackerUi(); }, 10000);
 
 // ---------------------------------------------------------------------
 //  Kleine Helfer
@@ -73,6 +127,7 @@ function askConfirm(text, okLabel = 'Löschen') {
 }
 
 const fmtDate = d => d ? new Date(d.length === 10 ? d + 'T12:00' : d).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const fmtTime = d => new Date(d).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 const fmtDateTime = d => new Date(d).toLocaleString('de-DE', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 function fmtRange(a, b) {
   if (!a && !b) return '';
@@ -265,12 +320,7 @@ function openMenu() {
       a.download = `wegspur-export-${today()}.json`; a.click();
       closeSheet();
     }
-    if (e.target.closest('[data-install]')) {
-      openSheet(`<h3>Als App installieren</h3>
-        <p class="hint"><b>iPhone (Safari):</b> Teilen-Symbol → „Zum Home-Bildschirm“.</p>
-        <p class="hint"><b>Android (Chrome):</b> Menü ⋮ → „App installieren“ bzw. „Zum Startbildschirm hinzufügen“.</p>
-        <button class="btn primary block" onclick="document.getElementById('sheet').hidden=true">Alles klar</button>`);
-    }
+    if (e.target.closest('[data-install]')) { closeSheet(); promptInstall(); }
     if (e.target.closest('[data-logout]')) { await tracker.stop(); await store.signOut(); closeSheet(); location.hash = '#/login'; }
   });
 }
@@ -290,8 +340,18 @@ async function toggleTracker(presetTripId) {
   const p = openSheet(`<h3>GPS-Tracker starten</h3>
     <div class="field"><label>Route aufzeichnen für</label>
       <select class="input" id="trk-trip">${trips.map(t => `<option value="${t.id}" ${t.id === presetTripId ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}</select></div>
-    <label class="row" style="align-items:center;margin-bottom:12px"><span>Bildschirm wachhalten</span><input type="checkbox" id="trk-awake" style="flex:none;width:22px;height:22px"></label>
-    <p class="hint">Der Tracker zeichnet auf, solange ${esc(CONFIG.APP_NAME)} geöffnet ist. Web-Apps dürfen im Hintergrund kein GPS nutzen – lass die App also im Vordergrund (z. B. im Auto-Halter).</p>
+    <label class="row" style="align-items:center;margin-bottom:6px"><span>Bildschirm wachhalten</span><input type="checkbox" id="trk-awake" ${tracker.wakeLockSupported ? 'checked' : 'disabled'} style="flex:none;width:22px;height:22px"></label>
+    ${tracker.wakeLockSupported ? '' : `<p class="hint" style="margin-top:0">Dieses Gerät kann den Bildschirm nicht per App wachhalten. Stell die automatische Sperre ${isAndroid ? '(Einstellungen → Display → Bildschirm-Timeout)' : '(Einstellungen → Anzeige & Helligkeit → Automatische Sperre)'} für die Fahrt hoch.</p>`}
+    <div class="card-pad trk-howto">
+      <p><b>So klappt die Aufzeichnung</b></p>
+      <ul>
+        <li>${esc(CONFIG.APP_NAME)} geöffnet und im Vordergrund lassen, z. B. in der Handyhalterung. Web-Apps bekommen kein GPS, solange der Bildschirm gesperrt ist oder eine andere App läuft.</li>
+        <li>Pausen erkennt die App: Die Lücke wird später gestrichelt gezeichnet.</li>
+        ${isAndroid ? `<li>Standort für Chrome erlauben und „Genaue Position“ einschalten (Einstellungen → Standort).</li><li>Energiesparmodus aus – er drosselt das GPS.</li>`
+          : `<li>Ortungsdienste → Safari-Websites: „Beim Verwenden der App“ und „Genauer Standort“ an.</li><li>Stromsparmodus möglichst aus.</li>`}
+        <li>Funktioniert ohne Internet – die Punkte werden auf dem Gerät gespeichert.</li>
+      </ul>
+    </div>
     <button class="btn primary block" data-go>Aufzeichnung starten</button>
     <button class="btn ghost block" data-no>Abbrechen</button>`);
   $('[data-no]', p).onclick = closeSheet;
@@ -347,11 +407,12 @@ async function viewStart(ctx) {
       <button class="iconbtn" data-menu>${I.menu}</button></div></div>
     ${installBanner()}
     ${LOCAL ? syncBar() : ''}
+    ${trackerPanel(ts)}
     <div class="section-title">Aktuelle & meine Reisen</div>
     <div class="hscroll">
       <div class="hcard small">
         <div class="icon">${I.compass}</div><div>Tracker</div>
-        ${ts ? `<div class="tracker-live" id="trk-info">${esc(ts.tripTitle)}<br>${ts.points || 0} Punkte</div>` : ''}
+        ${ts ? `<div class="tracker-live" id="trk-info">${ts.points || 0} Punkte</div>` : ''}
         <button class="switch ${ts ? 'on' : ''}" data-tracker aria-label="Tracker"></button>
       </div>
       <a class="hcard" href="#/reise/neu"><div class="big">+</div><div>Neue Reise</div></a>
@@ -505,8 +566,8 @@ async function viewTrip(ctx, id) {
       <a class="chip" href="#/u/${t.owner_id}">${avatar(t.owner, 'xs')} ${esc(t.owner?.display_name)}</a>
       ${t.start_date || t.end_date ? `<span class="chip">📅 ${esc(fmtRange(t.start_date, t.end_date))}</span>` : ''}
       ${SOCIAL ? `<span class="chip">${t.visibility === 'privat' ? '🔒 Privat' : '👨‍👩‍👧 Kreis'}</span>` : ''}
-      ${live ? `<span class="chip live">● Tracker aktiv · ${tracker.state.points || 0} Punkte</span>` : ''}
     </div>
+    ${live ? trackerPanel(tracker.state) : ''}
     ${t.description ? `<p style="color:#d8d6d0;line-height:1.5;white-space:pre-line">${esc(t.description)}</p>` : ''}
     <div class="stats" style="margin-top:14px">
       <div><b>${fps.length}</b><span>Footprints</span></div><div><b>${countries.length}</b><span>Länder</span></div>
@@ -545,9 +606,16 @@ async function viewTrip(ctx, id) {
     ctx.onLeave(() => map.remove());
     const bounds = [];
     if (track.length > 1) {
-      const line = track.map(p => [p.lat, p.lng]);
-      L.polyline(line, { color: '#4fc3b0', weight: 4, opacity: .9 }).addTo(map);
-      bounds.push(...line);
+      // In Abschnitte teilen: > 10 Min. ohne Punkt = Pause (Bildschirm aus) → gestrichelt
+      const segs = [[track[0]]], gaps = [];
+      for (let i = 1; i < track.length; i++) {
+        const dt = (Date.parse(track[i].recorded_at) - Date.parse(track[i - 1].recorded_at)) / 60000;
+        if (dt > 10) { gaps.push([track[i - 1], track[i]]); segs.push([track[i]]); }
+        else segs[segs.length - 1].push(track[i]);
+      }
+      segs.filter(sg => sg.length > 1).forEach(sg => L.polyline(sg.map(p => [p.lat, p.lng]), { color: '#4fc3b0', weight: 4, opacity: .9 }).addTo(map));
+      gaps.forEach(([a, b]) => L.polyline([[a.lat, a.lng], [b.lat, b.lng]], { color: '#a3a7ae', weight: 2.5, opacity: .8, dashArray: '4 8' }).addTo(map));
+      bounds.push(...track.map(p => [p.lat, p.lng]));
     } else if (geoFps.length > 1) {
       L.polyline(geoFps.map(f => [f.lat, f.lng]), { color: '#ffb547', weight: 3, dashArray: '2 8', lineCap: 'round' }).addTo(map);
     }
@@ -617,6 +685,26 @@ async function viewFp(ctx, id) {
 // ---------------------------------------------------------------------
 const SYNC_FILE = 'wegspur-abgleich.json';
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const isAndroid = /Android/i.test(navigator.userAgent);
+// Android/Chrome: Installations-Dialog merken, um ihn per Knopf anzubieten
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (me && (location.hash === '#/start' || !location.hash)) route(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; toast('Wegspur ist installiert'); });
+async function promptInstall() {
+  if (installPrompt) {
+    installPrompt.prompt();
+    try { await installPrompt.userChoice; } catch {}
+    installPrompt = null; route();
+    return true;
+  }
+  openSheet(`<h3>Als App installieren</h3>
+    <p class="hint"><b>iPhone (Safari):</b> Teilen-Symbol → „Zum Home-Bildschirm“.</p>
+    <p class="hint"><b>Android (Chrome):</b> Menü ⋮ → „App installieren“ bzw. „Zum Startbildschirm hinzufügen“.</p>
+    <p class="hint">Installiert startet Wegspur wie eine normale App, auch offline, und das System behält die Daten dauerhaft.</p>
+    <button class="btn primary block" data-close-sheet>Alles klar</button>`);
+  $('[data-close-sheet]').onclick = closeSheet;
+  return false;
+}
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const inFrame = (() => { try { return window.top !== window; } catch { return true; } })();
 const agoOrNever = iso => iso ? ago(iso) : 'noch nie';
@@ -624,9 +712,12 @@ const fmtSize = b => b > 1048576 ? `${(b / 1048576).toLocaleString('de-DE', { ma
 
 function installBanner() {
   let dismissed = false; try { dismissed = sessionStorage.getItem('wegspur.installHint') === '1'; } catch {}
-  if (!LOCAL || !isIOS || standalone() || inFrame || dismissed) return '';
-  return `<div class="banner" id="install-banner"><b>Wichtig:</b> Füge Wegspur über Teilen → „Zum Home-Bildschirm“ hinzu. In Safari darf das iPhone die Daten sonst nach einigen Tagen ohne Nutzung löschen.
+  if (!LOCAL || standalone() || inFrame || dismissed) return '';
+  if (isIOS) return `<div class="banner" id="install-banner"><b>Wichtig:</b> Füge Wegspur über Teilen → „Zum Home-Bildschirm“ hinzu. In Safari darf das iPhone die Daten sonst nach einigen Tagen ohne Nutzung löschen.
     <button class="btn ghost" data-dismiss-install style="min-height:32px;padding:4px 12px;margin-top:8px;font-size:13px">Verstanden</button></div>`;
+  if (isAndroid) return `<div class="banner" id="install-banner"><b>Tipp:</b> Installiere Wegspur als App. Dann startet sie offline wie eine normale App, und Android behält deine Daten dauerhaft.
+    <div class="row" style="margin-top:8px"><button class="btn primary" data-do-install style="min-height:34px;padding:4px 12px;font-size:13px">Installieren</button><button class="btn ghost" data-dismiss-install style="min-height:34px;padding:4px 12px;font-size:13px">Später</button></div></div>`;
+  return '';
 }
 
 function syncBar(force = false) {
@@ -642,6 +733,7 @@ function syncBar(force = false) {
 }
 
 function bindSyncBar() {
+  $('[data-do-install]')?.addEventListener('click', () => promptInstall());
   $('[data-dismiss-install]')?.addEventListener('click', () => { try { sessionStorage.setItem('wegspur.installHint', '1'); } catch {} $('#install-banner')?.remove(); });
 }
 
@@ -670,7 +762,7 @@ async function saveFile(filename, blob) {
   const url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  return true;
+  return 'download';
 }
 
 let syncBusy = false;
@@ -683,8 +775,11 @@ async function syncSave(filename = SYNC_FILE) {
     const ok = await saveFile(filename, blob);
     if (ok && filename === SYNC_FILE) {
       store.sync.markSaved();
-      toast(`Abgleich-Datei erstellt (${data.footprints.length} Footprints, ${data.photos.length} Fotos, ${fmtSize(blob.size)}). In den geteilten Ordner legen und „Ersetzen“ wählen.`, 6000);
-    } else if (ok) toast('Sicherung erstellt');
+      const where = ok === 'download'
+        ? (isAndroid ? 'Sie liegt in „Downloads“ – jetzt in den geteilten Google-Drive-Ordner hochladen.' : 'Sie liegt in deinen Downloads – jetzt in den geteilten Ordner legen.')
+        : 'In den geteilten Ordner legen und „Ersetzen“ wählen.';
+      toast(`Abgleich-Datei erstellt (${data.footprints.length} Footprints, ${data.photos.length} Fotos, ${fmtSize(blob.size)}). ${where}`, 7000);
+    } else if (ok) toast(ok === 'download' ? 'Sicherung in „Downloads“ gespeichert' : 'Sicherung erstellt');
   } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, 5000); }
   finally { syncBusy = false; refreshSyncBar(); }
 }
@@ -692,7 +787,7 @@ async function syncSave(filename = SYNC_FILE) {
 function pickFile() {
   return new Promise(resolve => {
     const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = '.json,application/json';
+    inp.type = 'file'; // bewusst ohne Filter: Android/Google Drive graut .json sonst teils aus
     inp.onchange = () => resolve(inp.files[0] || null);
     inp.click();
   });
@@ -768,9 +863,15 @@ async function viewSync(ctx) {
 
     <div class="section-title">So funktioniert der Abgleich</div>
     <div class="card-pad steps">
+      ${isAndroid ? `
+      <p><b>1. Einmalig:</b> In der Google-Drive-App einen Ordner „Wegspur“ anlegen → ⋮ → Teilen → Person hinzufügen als „Bearbeiter“.</p>
+      <p><b>2. Bevor du etwas einträgst:</b> „Laden“ tippen → im Auswahlfenster links „Drive“ → Ordner „Wegspur“ → <code>${SYNC_FILE}</code>.</p>
+      <p><b>3. Danach:</b> „Speichern“ tippen. Die Datei landet in „Downloads“ (oder im Teilen-Menü → „Drive“). In der Drive-App im Ordner „Wegspur“ die alte Datei löschen und die neue hochladen (+ → Hochladen).</p>`
+      : `
       <p><b>1. Einmalig:</b> In der Dateien-App in iCloud Drive einen Ordner „Wegspur“ anlegen → lange drücken → Teilen → Person hinzufügen, Berechtigung „Kann Änderungen vornehmen“.</p>
       <p><b>2. Bevor du etwas einträgst:</b> „Laden“ tippen und <code>${SYNC_FILE}</code> aus dem Ordner wählen.</p>
-      <p><b>3. Danach:</b> „Speichern“ tippen → „In Dateien sichern“ → Ordner „Wegspur“ → „Ersetzen“.</p>
+      <p><b>3. Danach:</b> „Speichern“ tippen → „In Dateien sichern“ → Ordner „Wegspur“ → „Ersetzen“.</p>`}
+      <p class="hint"><b>iPhone und Android gemischt?</b> Dann nehmt einen geteilten Google-Drive-Ordner – Google Drive erscheint auf dem iPhone auch in der Dateien-App (Google-Drive-App installieren).</p>
       <p class="hint">Neue Einträge von beiden Seiten werden zusammengeführt. Wurde derselbe Eintrag auf beiden Geräten geändert, gewinnt die neuere Änderung. Vor jedem Laden legt Wegspur eine Sicherheitskopie an. Ganz allein unterwegs? Dann ist die Datei einfach deine Sicherung.</p>
     </div>
 
@@ -1118,6 +1219,7 @@ async function viewFpEdit(ctx, id) {
       if (i === 0 && firstEver) {
         const ex = await geo.readExif(f);
         if (ex.lat != null) { setLoc(ex.lat, ex.lng, true); st.locFromPhoto = true; toast('Ort aus Foto übernommen'); }
+        else if (isAndroid) toast('Foto ohne Ortsdaten – Android entfernt sie beim Auswählen oft. Es bleibt beim aktuellen Standort.', 5000);
         if (ex.date && !st.dateTouched) { st.taken_at = ex.date.toISOString(); $('#when').value = toLocalInput(ex.date); }
       }
       const blob = await geo.compressImage(f);
