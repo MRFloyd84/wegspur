@@ -1,5 +1,5 @@
 // Wegspur Service Worker: App-Dateien und angesehene Kartenkacheln offline verfügbar
-const CACHE = 'wegspur-v15';
+const CACHE = 'wegspur-v16';
 const TILES = 'wegspur-tiles-v1';
 const OFFLINE = 'wegspur-offline-tiles'; // heruntergeladene Bereiche – werden nie automatisch gelöscht
 const MAX_TILES = 4000; // ca. 60–100 MB Kartenkacheln für unterwegs

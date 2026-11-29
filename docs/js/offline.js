@@ -116,6 +116,8 @@ export async function downloadArea({ name, bounds, detail, withPois }, { onProgr
     name: name || 'Bereich', bounds, detail, zmax, tiles: done, failed, bytes, stoppedForSize,
     created_at: new Date().toISOString(), pois: 0, kind: 'vector',
   };
+  // Karte sofort speichern – sie ist ab jetzt offline nutzbar, auch wenn die Hotspots noch dauern
+  await req((await store('areas', 'readwrite')).put({ ...area, poiError: withPois ? 'noch nicht geladen' : undefined }));
   if (withPois) {
     onProgress({ phase: 'pois', done, total, failed, bytes });
     try {
@@ -128,6 +130,18 @@ export async function downloadArea({ name, bounds, detail, withPois }, { onProgr
       area.poiError = e.message;
     }
   }
+  await req((await store('areas', 'readwrite')).put(area));
+  return area;
+}
+
+// Hotspots für einen schon gespeicherten Bereich nachladen (falls es beim Download nicht geklappt hat)
+export async function refreshPois(id, signal) {
+  const area = (await listAreas()).find(a => a.id === id);
+  if (!area) throw new Error('Bereich nicht gefunden');
+  const pois = await fetchPois(area.bounds, signal);
+  const st = await store('pois', 'readwrite');
+  pois.forEach(p => st.put({ ...p, key: `${area.id}:${p.osm}`, area: area.id }));
+  area.pois = pois.length; delete area.poiError;
   await req((await store('areas', 'readwrite')).put(area));
   return area;
 }
@@ -185,13 +199,21 @@ export async function fetchPois(b, signal) {
   );out center tags 1500;`;
   let data = null, lastErr = null;
   for (const url of OVERPASS) {
+    // Zeitlimit je Server: Overpass ist manchmal überlastet und antwortet gar nicht
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 35000);
+    const onAbort = () => ctrl.abort();
+    signal?.addEventListener('abort', onAbort);
     try {
-      const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }), signal });
-      if (!r.ok) throw new Error(`Overpass ${r.status}`);
+      const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }), signal: ctrl.signal });
+      if (!r.ok) throw new Error(r.status === 429 ? 'Server ausgelastet' : `Fehler ${r.status}`);
       data = await r.json(); break;
-    } catch (e) { if (e.name === 'AbortError') throw e; lastErr = e; }
+    } catch (e) {
+      if (signal?.aborted) throw new DOMException('Abgebrochen', 'AbortError');
+      lastErr = e.name === 'AbortError' ? new Error('Server antwortet nicht') : e;
+    } finally { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); }
   }
-  if (!data) throw new Error('Sehenswürdigkeiten konnten nicht geladen werden' + (lastErr ? ` (${lastErr.message})` : ''));
+  if (!data) throw new Error(lastErr?.message || 'Server nicht erreichbar');
   const out = [];
   for (const el of data.elements || []) {
     const t = el.tags || {};

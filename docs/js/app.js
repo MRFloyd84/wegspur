@@ -1758,7 +1758,7 @@ async function viewOffline(ctx) {
     ${areas.length ? areas.map(a => `<div class="area-card">
         <div class="area-main"><b>${esc(a.name)}</b>
           <small>${esc(off.DETAIL[a.detail]?.label || '')} · ${a.tiles.toLocaleString('de-DE')} Kartenteile · ${fmtSize(a.bytes || 0)}${a.pois ? ` · ⭐ ${a.pois} Hotspots` : ''} · ${esc(fmtDate(a.created_at))}</small>
-          ${a.poiError ? `<small style="color:var(--accent)">Hotspots fehlen: ${esc(a.poiError)}</small>` : ''}
+          ${a.poiError ? `<small style="color:var(--accent)">Hotspots fehlen (${esc(a.poiError)}) – <a href="#" data-poiretry="${a.id}" style="color:var(--accent);font-weight:700">jetzt nachladen</a></small>` : ''}
           ${a.failed ? `<small style="color:var(--accent)">${a.failed} Kartenteile fehlen – einfach noch einmal herunterladen.</small>` : ''}
           ${a.stoppedForSize ? '<small style="color:var(--accent)">Bei 50 MB gestoppt – den Rest als zweiten, kleineren Bereich laden.</small>' : ''}
           ${a.kind !== 'vector' ? '<small style="color:var(--accent)">Alte Kartenart – bitte löschen und neu herunterladen.</small>' : ''}</div>
@@ -1791,7 +1791,7 @@ async function viewOffline(ctx) {
   }
   let geoTimer = null;
   function update() {
-    if (!ctx.alive()) return;
+    if (!ctx.alive() || ctrl) return; // während des Downloads zeigt die Zeile den Fortschritt
     const b = frameBounds(), n = off.tileCount(b, off.DETAIL[detail].z), tooBig = n > off.MAX_TILES || off.estimateBytes(n) > off.MAX_BYTES;
     const km = geo.distanceM({ lat: b.n, lng: b.w }, { lat: b.n, lng: b.e }) / 1000, km2 = geo.distanceM({ lat: b.n, lng: b.w }, { lat: b.s, lng: b.w }) / 1000;
     $('#dlest').innerHTML = `<b>${Math.round(km)} × ${Math.round(km2)} km</b> · ≈ ${n.toLocaleString('de-DE')} Kartenteile · ca. ${fmtSize(off.estimateBytes(n))}`
@@ -1813,6 +1813,11 @@ async function viewOffline(ctx) {
     detail = b.dataset.d; try { localStorage.setItem('wegspur.dlDetail', detail); } catch {}
     $$('#dldetail button').forEach(x => x.classList.toggle('on', x === b)); update();
   };
+  view.querySelectorAll('[data-poiretry]').forEach(lnk => lnk.onclick = async e => {
+    e.preventDefault(); lnk.textContent = 'wird geladen …';
+    try { const a = await off.refreshPois(lnk.dataset.poiretry); toast(`${a.pois} Hotspots gespeichert`); route(); }
+    catch (err) { toast(err.message + ' – später noch einmal versuchen.', 5000); lnk.textContent = 'erneut versuchen'; }
+  });
   view.querySelectorAll('[data-delarea]').forEach(btn => btn.onclick = async () => {
     const a = areas.find(x => x.id === btn.dataset.delarea);
     if (!(await askConfirm(`Offline-Karte „${a.name}“ löschen? (Deine Reisen bleiben erhalten.)`, 'Löschen'))) return;
@@ -1829,12 +1834,13 @@ async function viewOffline(ctx) {
         signal: ctrl.signal,
         onProgress: pr => {
           if (!ctx.alive()) return;
-          $('#dlbar i').style.width = `${Math.round(pr.done / pr.total * (pr.phase === 'pois' ? 100 : 95))}%`;
-          $('#dlest').textContent = pr.phase === 'pois' ? 'Sehenswürdigkeiten werden geladen …' : pr.phase === 'assets' ? 'Kartenstil und Schriften werden geladen …' : `${pr.done.toLocaleString('de-DE')} von ${pr.total.toLocaleString('de-DE')} Kartenteilen · ${fmtSize(pr.bytes)}${pr.failed ? ` · ${pr.failed} fehlgeschlagen` : ''}`;
+          $('#dlbar i').style.width = `${Math.round(pr.done / pr.total * (pr.phase === 'pois' ? 100 : 90))}%`;
+          $('#dlest').textContent = pr.phase === 'pois' ? 'Karte gespeichert ✓ – Sehenswürdigkeiten werden geladen (kann bis zu 1 Minute dauern) …' : pr.phase === 'assets' ? 'Kartenstil und Schriften werden geladen …' : `${pr.done.toLocaleString('de-DE')} von ${pr.total.toLocaleString('de-DE')} Kartenteilen · ${fmtSize(pr.bytes)}${pr.failed ? ` · ${pr.failed} fehlgeschlagen` : ''}`;
         },
       });
-      toast(`„${area.name}“ ist offline verfügbar${area.pois ? ` – mit ${area.pois} Hotspots` : ''}.`, 5000);
-      if (area.poiError) toast('Karte gespeichert, aber die Sehenswürdigkeiten konnten nicht geladen werden.', 5000);
+      toast(area.poiError
+        ? `Karte „${area.name}“ gespeichert. Sehenswürdigkeiten fehlen noch (${area.poiError}) – unten „jetzt nachladen“ tippen.`
+        : `„${area.name}“ ist offline verfügbar${area.pois ? ` – mit ${area.pois} Hotspots` : ''}.`, 6000);
       ctrl = null; route();
     } catch (e) {
       toast(e.name === 'AbortError' ? 'Download abgebrochen – bereits geladene Teile bleiben erhalten.' : e.message, 5500);
