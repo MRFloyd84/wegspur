@@ -202,7 +202,7 @@ textarea.input { min-height: 120px; resize: vertical; line-height: 1.45; }
 .gallery::-webkit-scrollbar { display: none; }
 .gallery img { flex: none; width: 100%; max-height: 70vh; object-fit: cover; scroll-snap-align: center; }
 .gallery-wrap { position: relative; }
-.gallery-wrap .bar { position: absolute; z-index: 2; top: calc(var(--safe-t)); left: 0; right: 0; display: flex; justify-content: space-between; }
+.gallery-wrap .bar { position: absolute; z-index: 2; top: calc(var(--safe-t) + 12px); left: 0; right: 0; display: flex; justify-content: space-between; }
 .gallery-wrap .bar .iconbtn { background: rgba(0,0,0,.55); }
 .gcount { position: absolute; bottom: 10px; right: 10px; background: rgba(0,0,0,.6); border-radius: 999px; padding: 4px 10px; font-size: 12px; }
 
@@ -282,13 +282,13 @@ a.stats { color: inherit; }
 .bar-row { display: grid; grid-template-columns: 96px 1fr 62px; align-items: center; gap: 10px; padding: 9px 0; font-size: 14px; }
 .bar-row b { text-align: right; } .bar-row b small { color: var(--muted); font-weight: 500; }
 .bar-row.off { color: var(--muted); }
-.bar { height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
-.bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; min-width: 0; }
+.meter { height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--accent); border-radius: 4px; min-width: 0; }
 .year { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .year:last-child { border-bottom: 0; }
 .year .yh { display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 14px; }
 .year .yh span, .year small { color: var(--muted); font-size: 12px; }
-.year .bar i { background: var(--teal); }
+.year .meter i { background: var(--teal); }
 .ext { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ext a { background: var(--surface); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 3px; }
 .ext span { font-size: 12px; color: var(--muted); }

@@ -1254,7 +1254,7 @@ async function viewStats(ctx, userId) {
   ccs.forEach(cc => { const k = COUNTRIES[cc][1]; contVisited[k] = (contVisited[k] || 0) + 1; });
   const contRows = Object.entries(CONTINENTS).filter(([k]) => k !== 'AN' || contVisited.AN).map(([k, name]) => {
     const v = contVisited[k] || 0, tot = contTotal[k] || 1;
-    return `<div class="bar-row ${v ? '' : 'off'}"><span>${name}</span><div class="bar"><i style="width:${Math.min(100, v / tot * 100)}%"></i></div><b>${v}<small> / ${k === 'AN' ? '–' : tot}</small></b></div>`;
+    return `<div class="bar-row ${v ? '' : 'off'}"><span>${name}</span><div class="meter"><i style="width:${Math.min(100, v / tot * 100)}%"></i></div><b>${v}<small> / ${k === 'AN' ? '–' : tot}</small></b></div>`;
   }).join('');
 
   // --- Reisearten ---
@@ -1263,7 +1263,7 @@ async function viewStats(ctx, userId) {
   const catMax = Math.max(1, ...Object.values(catCount));
   const catRows = Object.entries(catCount).sort((a, b) => b[1] - a[1]).map(([c, n]) => {
     const i = catInfo(c);
-    return `<div class="bar-row"><span>${i.emoji} ${esc(i.label)}</span><div class="bar"><i style="width:${n / catMax * 100}%"></i></div><b>${n}</b></div>`;
+    return `<div class="bar-row"><span>${i.emoji} ${esc(i.label)}</span><div class="meter"><i style="width:${n / catMax * 100}%"></i></div><b>${n}</b></div>`;
   }).join('');
 
   // --- Jahre ---
@@ -1271,7 +1271,7 @@ async function viewStats(ctx, userId) {
   const maxKm = Math.max(1, ...Object.values(kmByYear));
   const yearRows = years.map(y => `<div class="year">
     <div class="yh"><b>${y}</b><span>${tripsByYear[y] || 0} Reisen · ${fpByYear[y] || 0} Footprints</span></div>
-    <div class="bar"><i style="width:${(kmByYear[y] || 0) / maxKm * 100}%"></i></div><small>${nf(kmByYear[y] || 0)} km</small></div>`).join('');
+    <div class="meter"><i style="width:${(kmByYear[y] || 0) / maxKm * 100}%"></i></div><small>${nf(kmByYear[y] || 0)} km</small></div>`).join('');
 
   // --- Extrempunkte ---
   const ext = geoFps.length ? [
