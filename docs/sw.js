@@ -1,5 +1,5 @@
 // Wegspur Service Worker: App-Dateien und angesehene Kartenkacheln offline verfügbar
-const CACHE = 'wegspur-v11';
+const CACHE = 'wegspur-v12';
 const TILES = 'wegspur-tiles-v1';
 const MAX_TILES = 4000; // ca. 60–100 MB Kartenkacheln für unterwegs
 const SHELL = [
@@ -41,7 +41,8 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // Supabase, Karten, Nominatim: direkt
   // Network-first für eigene Dateien, Cache als Offline-Fallback
   e.respondWith(
-    fetch(e.request).then(r => { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return r; })
-      .catch(() => caches.match(e.request).then(r => r || caches.match('index.html')))
+    // cache: 'no-cache' = beim Server nachfragen, ob es eine neuere Fassung gibt (GitHub Pages cacht sonst 10 Min.)
+    fetch(e.request, { cache: 'no-cache' }).then(r => { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return r; })
+      .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html')))
   );
 });

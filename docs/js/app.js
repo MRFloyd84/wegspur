@@ -393,6 +393,7 @@ function openMenu() {
     ${LOCAL ? '<a class="btn ghost block" href="#/abgleich">Abgleich & Sicherung</a>' : '<button class="btn ghost block" data-export>Meine Daten exportieren (JSON)</button>'}
     <a class="btn ghost block" href="#/entdecken">Suchen</a>
     <button class="btn ghost block" data-install>App auf den Homescreen</button>
+    <button class="btn ghost block" data-update>↻ Neueste Version laden</button>
     ${store.mode === 'cloud' ? '<button class="btn danger block" data-logout>Abmelden</button>' : ''}
     <p class="hint" style="text-align:center;margin-top:14px">${esc(CONFIG.APP_NAME)} · ${store.mode === 'cloud' ? 'Cloud-Version' : 'Offline – Daten auf diesem Gerät'}</p>`);
   p.addEventListener('click', async e => {
@@ -405,8 +406,23 @@ function openMenu() {
       closeSheet();
     }
     if (e.target.closest('[data-install]')) { closeSheet(); promptInstall(); }
+    if (e.target.closest('[data-update]')) { closeSheet(); forceUpdate(); }
     if (e.target.closest('[data-logout]')) { await tracker.stop(); await store.signOut(); closeSheet(); location.hash = '#/login'; }
   });
+}
+
+// App-Dateien neu laden (Daten bleiben erhalten – die liegen in IndexedDB, nicht im Cache)
+async function forceUpdate() {
+  toast('Neueste Version wird geladen …');
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update();
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => !k.includes('tiles')).map(k => caches.delete(k)));
+  } catch {}
+  const url = new URL(location.href);
+  url.searchParams.set('v', Date.now());
+  location.replace(url.toString());
 }
 
 // ---------------------------------------------------------------------
