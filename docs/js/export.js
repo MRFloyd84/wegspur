@@ -417,11 +417,81 @@ ${cards}
 }
 
 // ---------------------------------------------------------------------
+//  Musik & Soundeffekte (CC0, siehe music/CREDITS.md)
+// ---------------------------------------------------------------------
+export const MUSIC = [
+  { id: 'exploration', title: 'Exploration', artist: 'johnclark', mood: 'Akustikgitarre, Aufbruch' },
+  { id: 'etirwer', title: 'Etirwer', artist: 'Kistol', mood: 'Nylongitarre, entspannt' },
+  { id: 'champ-de-tournesol', title: 'Champ de tournesol', artist: 'Komiku', mood: 'luftig, fröhlich' },
+  { id: 'a-small-fire-will-do', title: 'A Small Fire Will Do', artist: 'Trex0n', mood: 'Lagerfeuer, ruhig' },
+  { id: 'sunset-plains', title: 'Sunset Plains', artist: 'Yoiyami', mood: 'weit, Sonnenuntergang' },
+  { id: 'morning-sky', title: 'Morning Sky', artist: 'Centurion_of_war', mood: 'Morgen, sanft' },
+  { id: 'apple-cider', title: 'Apple Cider', artist: 'Zane Little Music', mood: 'gemütlich, verspielt' },
+];
+export const musicUrl = id => `music/${id}.m4a`;
+
+// Automatisch: jedes Mal ein anderes Stück (nicht das zuletzt benutzte)
+export function autoMusic() {
+  let last = null; try { last = localStorage.getItem('wegspur.lastMusic'); } catch {}
+  const pool = MUSIC.filter(m => m.id !== last);
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  try { localStorage.setItem('wegspur.lastMusic', pick.id); } catch {}
+  return pick;
+}
+
+let actx = null;
+// Muss direkt im Klick aufgerufen werden (iPhone erlaubt Ton nur nach Fingertipp)
+export function audioContext() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!actx || actx.state === 'closed') actx = new AC();
+  if (actx.state === 'suspended') actx.resume().catch(() => {});
+  return actx;
+}
+const bufCache = new Map();
+export async function loadAudio(src) {
+  const ctx = audioContext(); if (!ctx) return null;
+  const key = typeof src === 'string' ? src : src;
+  if (bufCache.has(key)) return bufCache.get(key);
+  const ab = typeof src === 'string' ? await (await fetch(src)).arrayBuffer() : await src.arrayBuffer();
+  const buf = await new Promise((res, rej) => {
+    const p = ctx.decodeAudioData(ab, res, rej);
+    if (p?.then) p.then(res, rej);
+  }).catch(() => { throw new Error('Diese Audiodatei kann der Browser nicht abspielen.'); });
+  if (typeof src === 'string') bufCache.set(key, buf);
+  return buf;
+}
+
+function chime(ctx, out, t, vol = 0.11) {
+  [[880, 1], [1318.5, 0.6], [1760, 0.3]].forEach(([f, a]) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol * a, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+    o.connect(g).connect(out); o.start(t); o.stop(t + 1.5);
+  });
+}
+let noiseBuf = null;
+function whoosh(ctx, out, t, dur = 1, vol = 0.07) {
+  if (!noiseBuf) {
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const src = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), g = ctx.createGain();
+  src.buffer = noiseBuf; bp.type = 'bandpass'; bp.Q.value = 0.9;
+  bp.frequency.setValueAtTime(350, t); bp.frequency.exponentialRampToValueAtTime(1800, t + dur * 0.55); bp.frequency.exponentialRampToValueAtTime(500, t + dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + dur * 0.45); g.gain.linearRampToValueAtTime(0, t + dur);
+  src.connect(bp).connect(g).connect(out); src.start(t); src.stop(t + dur + 0.05);
+}
+
+// ---------------------------------------------------------------------
 //  Flyover-Video
 // ---------------------------------------------------------------------
-export function pickVideoType() {
+export function pickVideoType(withAudio = false) {
   if (!window.MediaRecorder) return null;
-  const types = ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  const types = [
+    // MP4 bevorzugt (spielt überall, auch auf dem iPhone und in WhatsApp); AAC-Ton zuerst, sonst Opus
+    ...(withAudio ? ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,opus', 'video/mp4;codecs=avc1,opus', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus'] : []),
+    'video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
   return types.find(t => { try { return MediaRecorder.isTypeSupported(t); } catch { return false; } }) || null;
 }
 
@@ -559,6 +629,10 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
     });
     ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(242,240,235,.7)'; ctx.font = `700 ${Math.round(W * (landscape ? 0.02 : 0.034))}px ${FONT}`;
     ctx.fillText('Wegspur', W / 2, H - W * (landscape ? 0.025 : 0.045));
+    if (credit) {
+      ctx.fillStyle = 'rgba(242,240,235,.45)'; ctx.font = `500 ${Math.round(W * (landscape ? 0.013 : 0.022))}px ${FONT}`;
+      ctx.fillText(credit, W / 2, H - W * (landscape ? 0.052 : 0.09));
+    }
     ctx.restore(); ctx.textAlign = 'left';
   }
 
@@ -599,7 +673,8 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
     ctx.fillText(base.attribution, W - 10, H - 8); ctx.textAlign = 'left';
   }
 
-  let raf = 0, playing = false, recorder = null;
+  let raf = 0, playing = false, recorder = null, credit = '', audioNodes = [];
+  const stopAudio = () => { audioNodes.forEach(n => { try { n.stop?.(); } catch {} try { n.disconnect(); } catch {} }); audioNodes = []; };
   const reset = () => { cam = { cx: overview.cx, cy: overview.cy, s: overview.s }; lastT = 0; };
   reset();
   render(0, 1);
@@ -607,20 +682,51 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
 
   return {
     duration, usedTiles: base.usedTiles, stops: stops.length,
-    play({ record = false, onTick = () => {} } = {}) {
+    // audio: { buffer: AudioBuffer|null, sfx: bool, credit: 'Titel – Künstler' }
+    play({ record = false, onTick = () => {}, audio = null } = {}) {
       return new Promise((resolve, reject) => {
         if (playing) return reject(new Error('Läuft bereits'));
         playing = true; reset();
         const chunks = [];
         let type = null;
+        credit = audio?.credit || '';
+        // ---- Ton vorbereiten ----
+        const ac = audio && (audio.buffer || audio.sfx) ? audioContext() : null;
+        let audioDest = null, master = null;
+        if (ac) {
+          master = ac.createGain(); master.gain.value = 1;
+          master.connect(ac.destination);
+          if (record && ac.createMediaStreamDestination) { audioDest = ac.createMediaStreamDestination(); master.connect(audioDest); }
+          audioNodes.push(master);
+        }
+        const startAudio = () => {
+          if (!ac) return;
+          const t0 = ac.currentTime + 0.05;
+          if (audio.buffer) {
+            const src = ac.createBufferSource(), g = ac.createGain();
+            src.buffer = audio.buffer; src.loop = true;
+            g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.85, t0 + 1.2);
+            g.gain.setValueAtTime(0.85, t0 + Math.max(1.3, duration - 2.6)); g.gain.linearRampToValueAtTime(0, t0 + duration + 0.2);
+            src.connect(g).connect(master); src.start(t0);
+            audioNodes.push(src, g);
+          }
+          if (audio.sfx) {
+            for (const sgm of seq) {
+              if (sgm.type === 'stop') chime(ac, master, t0 + sgm.start + 0.12);
+              if (sgm.type === 'move' && sgm.dur > 1.4) whoosh(ac, master, t0 + sgm.start, Math.min(1.6, sgm.dur * 0.6));
+            }
+          }
+        };
         if (record) {
-          type = pickVideoType();
-          if (!type || !canvas.captureStream) { playing = false; return reject(new Error('Dieser Browser kann keine Videos aufnehmen.')); }
-          const stream = canvas.captureStream(30);
+          type = pickVideoType(!!audioDest);
+          if (!type || !canvas.captureStream) { playing = false; stopAudio(); return reject(new Error('Dieser Browser kann keine Videos aufnehmen.')); }
+          const vStream = canvas.captureStream(30);
+          const stream = new MediaStream([...vStream.getVideoTracks(), ...(audioDest ? audioDest.stream.getAudioTracks() : [])]);
           recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: landscape ? 7_000_000 : 6_000_000 });
           recorder.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
           recorder.onstop = () => {
-            stream.getTracks().forEach(tr => tr.stop());
+            vStream.getTracks().forEach(tr => tr.stop());
+            stopAudio();
             const blob = new Blob(chunks, { type: type.split(';')[0] });
             resolve({ blob, ext: type.includes('mp4') ? 'mp4' : 'webm', type: type.split(';')[0] });
           };
@@ -628,6 +734,7 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
         }
         const startAt = performance.now();
         let prev = startAt;
+        startAudio();
         const frame = now => {
           if (!playing) return;
           const t = (now - startAt) / 1000, dt = Math.min(0.1, (now - prev) / 1000); prev = now;
@@ -635,7 +742,7 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
           onTick(Math.min(1, t / duration));
           if (t >= duration + 0.4) {
             playing = false;
-            if (recorder) { recorder.stop(); recorder = null; } else resolve(null);
+            if (recorder) { recorder.stop(); recorder = null; } else { stopAudio(); resolve(null); }
             return;
           }
           raf = requestAnimationFrame(frame);
@@ -643,6 +750,6 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
         raf = requestAnimationFrame(frame);
       });
     },
-    stop() { playing = false; cancelAnimationFrame(raf); if (recorder?.state === 'recording') recorder.stop(); recorder = null; },
+    stop() { playing = false; cancelAnimationFrame(raf); if (recorder?.state === 'recording') recorder.stop(); recorder = null; stopAudio(); },
   };
 }

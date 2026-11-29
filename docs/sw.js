@@ -1,5 +1,5 @@
 // Wegspur Service Worker: App-Dateien und angesehene Kartenkacheln offline verfügbar
-const CACHE = 'wegspur-v6';
+const CACHE = 'wegspur-v7';
 const TILES = 'wegspur-tiles-v1';
 const MAX_TILES = 4000; // ca. 60–100 MB Kartenkacheln für unterwegs
 const SHELL = [
@@ -8,7 +8,14 @@ const SHELL = [
   'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/exifr.js', 'vendor/supabase.js', 'vendor/d3-array.min.js', 'vendor/d3-geo.min.js', 'vendor/topojson-client.min.js', 'vendor/jspdf.umd.min.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-180.png',
 ];
-self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
+const MUSIC = ['exploration', 'etirwer', 'champ-de-tournesol', 'a-small-fire-will-do', 'sunset-plains', 'morning-sky', 'apple-cider'].map(m => `music/${m}.m4a`);
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => {
+    // Musik (ca. 12 MB) im Hintergrund nachladen, damit Videos auch offline Ton haben
+    caches.open(CACHE).then(c => Promise.all(MUSIC.map(u => c.add(u).catch(() => {}))));
+  }));
+  self.skipWaiting();
+});
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== TILES).map(k => caches.delete(k)))));
   self.clients.claim();

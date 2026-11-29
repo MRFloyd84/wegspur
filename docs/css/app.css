@@ -341,3 +341,6 @@ a.stats { color: inherit; }
 .fly-wait { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--muted); font-size: 14px; background: rgba(22,32,43,.85); }
 .fly-video { display: block; margin: 0 auto; width: min(100%, 360px); border-radius: 16px; background: #000; }
 .fly-video.land { width: 100%; }
+.credits { margin: 14px 0 4px; background: var(--surface); border-radius: 14px; padding: 10px 14px; font-size: 14px; }
+.credits summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.credits ul { margin: 8px 0; padding-left: 18px; line-height: 1.6; }

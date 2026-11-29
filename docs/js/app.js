@@ -951,15 +951,31 @@ async function exportMemory(kind, tripId) {
 async function viewFlyover(ctx, tripId) {
   const t = await store.getTrip(tripId);
   if (!t) throw new Error('Reise nicht gefunden');
-  let landscape = false, fly = null, video = null, wake = null, recording = false;
+  let landscape = false, fly = null, video = null, wake = null, recording = false, ownMusic = null;
   const supported = !!(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream);
+  const expMod = await import('./export.js');
+  if (!ctx.alive()) return;
   view.innerHTML = `${backBar('Flyover-Video')}
     <p class="hint" style="margin-top:-8px">${esc(t.title)} – eine Kamerafahrt entlang deiner Route mit Fotos und Stationen.</p>
     <div class="seg" id="fmt" style="margin-bottom:12px"><button data-f="p" class="on">📱 Hochformat</button><button data-f="l">🖥️ Querformat</button></div>
+    <div class="field" style="margin-bottom:10px"><label>Musik</label>
+      <select class="input" id="music">
+        <option value="auto">🎲 Automatisch – jedes Video ein anderes Stück</option>
+        ${expMod.MUSIC.map(m => `<option value="${m.id}">♪ ${esc(m.title)} – ${esc(m.mood)}</option>`).join('')}
+        <option value="own">📁 Eigene Datei …</option>
+        <option value="none">Keine Musik</option>
+      </select>
+      <input type="file" accept="audio/*" id="ownfile" hidden>
+      <label class="row" style="align-items:center;margin-top:8px"><span>Soundeffekte (Flug-Rauschen & Glöckchen an den Stationen)</span><input type="checkbox" id="sfx" checked style="flex:none;width:22px;height:22px"></label>
+    </div>
     <div class="fly-stage" id="stage"><canvas id="fly"></canvas><div class="fly-wait" id="wait"><div class="spinner" style="margin:0 auto 10px"></div><span id="waittext">Wird vorbereitet …</span></div></div>
     <div class="pbar" id="fpbar" hidden><i style="width:0%"></i></div>
     <div class="row" style="margin-top:12px"><button class="btn" id="preview" disabled>▶ Vorschau</button><button class="btn primary" id="record" disabled>🎬 Video erstellen</button></div>
     <div id="result"></div>
+    <details class="credits"><summary>Musik-Quellen (CC0, frei verwendbar)</summary>
+      <ul>${expMod.MUSIC.map(m => `<li>„${esc(m.title)}“ von ${esc(m.artist)}</li>`).join('')}</ul>
+      <p class="hint">Alle Stücke sind gemeinfrei (CC0) und stammen von OpenGameArt.org – du darfst die Videos frei teilen. Bei eigener Musik gelten deren Rechte.</p>
+    </details>
     <p class="hint" id="flyhint">${supported ? 'Das Video wird in Echtzeit aufgenommen. Lass den Bildschirm währenddessen an und wechsle nicht die App.' : 'Dieser Browser kann keine Videos aufnehmen – die Vorschau funktioniert trotzdem.'}</p>`;
   const canvas = $('#fly');
 
@@ -977,9 +993,26 @@ async function viewFlyover(ctx, tripId) {
     }
   }
   async function createFly(cv, land, onP) {
-    const exp = await import('./export.js');
-    return exp.createFlyover(store, tripId, cv, { landscape: land, onProgress: onP });
+    return expMod.createFlyover(store, tripId, cv, { landscape: land, onProgress: onP });
   }
+  // Musik für diesen Durchlauf bestimmen und laden
+  async function resolveAudio() {
+    const sel = $('#music').value, sfx = $('#sfx').checked;
+    if (sel === 'none') return sfx ? { buffer: null, sfx, credit: '', label: 'ohne Musik' } : null;
+    if (sel === 'own') {
+      if (!ownMusic) return sfx ? { buffer: null, sfx, credit: '', label: 'ohne Musik' } : null;
+      return { buffer: await expMod.loadAudio(ownMusic), sfx, credit: '', label: ownMusic.name };
+    }
+    const m = sel === 'auto' ? expMod.autoMusic() : expMod.MUSIC.find(x => x.id === sel);
+    return { buffer: await expMod.loadAudio(expMod.musicUrl(m.id)), sfx, credit: `Musik: ${m.title} – ${m.artist} (CC0)`, label: `„${m.title}“ von ${m.artist}` };
+  }
+  $('#music').onchange = () => { if ($('#music').value === 'own') $('#ownfile').click(); };
+  $('#ownfile').onchange = e => {
+    ownMusic = e.target.files[0] || null;
+    const opt = $('#music option[value="own"]');
+    opt.textContent = ownMusic ? `📁 ${ownMusic.name}` : '📁 Eigene Datei …';
+    if (!ownMusic) $('#music').value = 'auto';
+  };
   const lockOn = async () => { try { wake = await navigator.wakeLock?.request('screen'); } catch {} };
   const lockOff = () => { try { wake?.release(); } catch {} wake = null; };
 
@@ -991,27 +1024,34 @@ async function viewFlyover(ctx, tripId) {
   };
   $('#preview').onclick = async () => {
     if (!fly) return;
+    expMod.audioContext(); // Ton freischalten – muss direkt im Fingertipp passieren
     $('#preview').disabled = $('#record').disabled = true;
     $('#fpbar').hidden = false;
-    await fly.play({ onTick: v => { $('#fpbar i').style.width = `${v * 100}%`; } }).catch(() => {});
+    let audio = null;
+    try { audio = await resolveAudio(); } catch (e) { toast(e.message); }
+    if (audio?.label) toast(`Vorschau mit ${audio.label}`, 2500);
+    await fly.play({ audio, onTick: v => { $('#fpbar i').style.width = `${v * 100}%`; } }).catch(() => {});
     if (!ctx.alive()) return;
     $('#fpbar').hidden = true; $('#preview').disabled = false; $('#record').disabled = !supported;
   };
   $('#record').onclick = async () => {
     if (!fly) return;
+    expMod.audioContext(); // Ton freischalten – muss direkt im Fingertipp passieren
     recording = true; $('#preview').disabled = $('#record').disabled = true; $('#result').innerHTML = '';
     $('#fpbar').hidden = false; await lockOn();
-    toast('Aufnahme läuft – Bildschirm anlassen …', 4000);
+    let audio = null;
     try {
-      const res = await fly.play({ record: true, onTick: v => { $('#fpbar i').style.width = `${v * 100}%`; } });
+      try { audio = await resolveAudio(); } catch (e) { toast(e.message + ' – Video wird ohne Musik erstellt.', 4000); audio = { buffer: null, sfx: $('#sfx').checked, credit: '' }; }
+      toast(`Aufnahme läuft${audio?.label ? ` mit ${audio.label}` : ''} – Bildschirm anlassen …`, 4500);
+      const res = await fly.play({ record: true, audio, onTick: v => { $('#fpbar i').style.width = `${v * 100}%`; } });
       if (!ctx.alive() || !res) return;
       if (video) URL.revokeObjectURL(video);
       video = URL.createObjectURL(res.blob);
-      const name = `flyover-${(await import('./export.js')).slug(t.title)}.${res.ext}`;
+      const name = `flyover-${expMod.slug(t.title)}.${res.ext}`;
       $('#result').innerHTML = `<div class="section-title">Dein Video</div>
         <video src="${video}" controls playsinline class="fly-video ${landscape ? 'land' : ''}"></video>
         <button class="btn primary block" id="savevid" style="margin-top:10px">Video speichern / teilen</button>
-        <p class="hint">${esc(res.ext.toUpperCase())} · ${fmtSize(res.blob.size)}${res.ext === 'webm' ? ' · WebM spielt Android ab; für WhatsApp/iPhone ggf. in MP4 umwandeln.' : ''}</p>`;
+        <p class="hint">${esc(res.ext.toUpperCase())} · ${fmtSize(res.blob.size)}${audio?.label ? ` · Musik: ${esc(audio.label)}` : ' · ohne Musik'}${res.ext === 'webm' ? ' · WebM spielt Android ab; für WhatsApp/iPhone ggf. in MP4 umwandeln.' : ''}</p>`;
       $('#savevid').onclick = async () => {
         const ok = await saveFile(name, res.blob);
         if (ok === 'download') toast('Video in „Downloads“ gespeichert');

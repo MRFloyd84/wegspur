@@ -42,7 +42,8 @@ Neue Einträge beider Seiten werden zusammengeführt, Löschungen werden mit üb
 ## Erinnerungen (PDF, Webseite, Video)
 
 Alles wird auf dem Gerät erzeugt. Die Kartenbilder kommen mit Internet von CARTO/OpenStreetMap, offline von den eingebauten Länderumrissen.
-- **Flyover-Video:** Es wird in Echtzeit aufgenommen (ca. 15–60 Sekunden), währenddessen den Bildschirm anlassen. Auf dem iPhone und im aktuellen Chrome entsteht MP4, in älteren Android-Browsern WebM.
+- **Flyover-Video:** Es wird in Echtzeit aufgenommen (ca. 15–60 Sekunden), währenddessen den Bildschirm anlassen. Bevorzugt entsteht MP4 (H.264 mit AAC- oder Opus-Ton), ältere Browser liefern WebM.
+- **Musik:** Jedes Video bekommt automatisch eines von 7 gemeinfreien Stücken (CC0), jedes Mal ein anderes. Du kannst ein Stück auch gezielt wählen, eine eigene Audiodatei nehmen oder „Keine Musik“ einstellen. Dazu gibt es Soundeffekte (Flug-Rauschen, Glöckchen an den Stationen), die sich abschalten lassen. Die Musik wird beim ersten Start im Hintergrund gespeichert und funktioniert dann auch offline. Quellen: [`docs/music/CREDITS.md`](docs/music/CREDITS.md).
 - Gespeichert bzw. geteilt wird über das Teilen-Menü (WhatsApp, Mail, Dateien …), sonst als Download.
 
 ## Android
