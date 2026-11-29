@@ -43,6 +43,7 @@ Neue Einträge beider Seiten werden zusammengeführt, Löschungen werden mit üb
 
 Alles wird auf dem Gerät erzeugt. Die Kartenbilder kommen mit Internet von CARTO/OpenStreetMap, offline von den eingebauten Länderumrissen.
 - **Flyover-Video:** Es wird in Echtzeit aufgenommen (ca. 15–60 Sekunden), währenddessen den Bildschirm anlassen. Bevorzugt entsteht MP4 (H.264 mit AAC- oder Opus-Ton), ältere Browser liefern WebM.
+- **Fotos im Video:** An jeder Station erscheint eine Foto-Karte. Bei mehreren Fotos blendet sie nacheinander bis zu 4 Fotos durch (bei über 14 Stationen bis zu 2). Bis zu 3 Stationen werden bildfüllend gezeigt: die erste und die letzte mit Foto sowie die mit den meisten Fotos. Footprints ohne Ort werden nach ihrer Uhrzeit zwischen die Stationen einsortiert.
 - **Musik:** Jedes Video bekommt automatisch eines von 7 gemeinfreien Stücken (CC0), jedes Mal ein anderes. Du kannst ein Stück auch gezielt wählen, eine eigene Audiodatei nehmen oder „Keine Musik“ einstellen. Dazu gibt es Soundeffekte (Flug-Rauschen, Glöckchen an den Stationen), die sich abschalten lassen. Die Musik wird beim ersten Start im Hintergrund gespeichert und funktioniert dann auch offline. Quellen: [`docs/music/CREDITS.md`](docs/music/CREDITS.md).
 - Gespeichert bzw. geteilt wird über das Teilen-Menü (WhatsApp, Mail, Dateien …), sonst als Download.
 

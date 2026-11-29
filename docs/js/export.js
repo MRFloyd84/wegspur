@@ -520,35 +520,77 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
   const overview = { cx: (bbox.x0 + bbox.x1) / 2, cy: (bbox.y0 + bbox.y1) / 2, s: Math.min(W / (bbox.x1 - bbox.x0 + W * 0.3), H / (bbox.y1 - bbox.y0 + H * 0.35), 1.6) };
   const followS = Math.max(overview.s * 1.6, Math.min(1.15, overview.s * 3));
 
-  // Stationen auf der Route verorten (nächster Routenpunkt, zeitlich sortiert)
-  const stops = b.geoFps.map(f => {
-    const [fx, fy] = base.project(f);
-    let best = 0, bd = Infinity;
-    P.forEach(([x, y], i) => { const d = (x - fx) ** 2 + (y - fy) ** 2; if (d < bd) { bd = d; best = i; } });
-    return { f, i: best, d: cum[best], xy: [fx, fy], img: f.photos[0] ? photos.get(f.photos[0].id) : null };
-  }).sort((a, c) => a.d - c.d || a.f.taken_at.localeCompare(c.f.taken_at));
+  const pointAt = d => {
+    let i = cum.findIndex(c => c >= d); if (i <= 0) return { xy: P[0], idx: 1 };
+    const k = (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1);
+    return { xy: [P[i - 1][0] + (P[i][0] - P[i - 1][0]) * k, P[i - 1][1] + (P[i][1] - P[i - 1][1]) * k], idx: i };
+  };
+
+  // Stationen auf der Route verorten:
+  //  – mit Ort: nächster Routenpunkt
+  //  – ohne Ort: Routenpunkt mit der passendsten Uhrzeit
+  const routeT = route.map(p => (p.t ? Date.parse(p.t) : NaN));
+  const many = b.fps.length > 14;
+  const maxImgs = many ? 2 : 4;
+  const stops = b.fps.map(f => {
+    let best = 0, xy;
+    if (f.lat != null) {
+      const [fx, fy] = base.project(f); xy = [fx, fy];
+      let bd = Infinity;
+      P.forEach(([x, y], i) => { const d = (x - fx) ** 2 + (y - fy) ** 2; if (d < bd) { bd = d; best = i; } });
+    } else {
+      const tf = Date.parse(f.taken_at);
+      let bd = Infinity;
+      routeT.forEach((t, i) => { if (!isNaN(t) && Math.abs(t - tf) < bd) { bd = Math.abs(t - tf); best = i; } });
+      if (bd === Infinity) return null;
+      xy = P[best];
+    }
+    const imgs = f.photos.map(ph => photos.get(ph.id)).filter(Boolean).slice(0, maxImgs);
+    return { f, i: best, d: cum[best], xy, imgs, geo: f.lat != null };
+  }).filter(Boolean);
+  // Ohne Ort: zeitlich zwischen die benachbarten Stationen mit Ort klemmen
+  const geoByTime = stops.filter(sp => sp.geo).sort((a, c) => a.f.taken_at.localeCompare(c.f.taken_at));
+  for (const sp of stops.filter(x => !x.geo)) {
+    const prev = [...geoByTime].reverse().find(g => g.f.taken_at <= sp.f.taken_at);
+    const next = geoByTime.find(g => g.f.taken_at > sp.f.taken_at);
+    const lo = prev ? prev.d : 0, hi = next ? next.d : total;
+    if (lo <= hi) sp.d = Math.min(hi, Math.max(lo, sp.d));
+    if (prev && sp.d === prev.d) sp.xy = prev.xy; else if (next && sp.d === next.d) sp.xy = next.xy; else sp.xy = pointAt(sp.d).xy;
+  }
+  stops.sort((a, c) => a.d - c.d || a.f.taken_at.localeCompare(c.f.taken_at));
+  let pinCount = 0;
+  stops.forEach(sp => { if (sp.geo) sp.no = ++pinCount; });
+
+  // Vollbild-Momente: erste und letzte Station mit Foto + die mit den meisten Fotos (max. 3)
+  const withImgs = stops.filter(sp => sp.imgs.length);
+  const fullSet = new Set();
+  if (withImgs.length) {
+    fullSet.add(withImgs[0]);
+    if (withImgs.length > 2) fullSet.add(withImgs[withImgs.length - 1]);
+    const richest = [...withImgs].sort((a, c) => c.imgs.length - a.imgs.length)[0];
+    if (richest.imgs.length >= 3 && withImgs.length > 3) fullSet.add(richest);
+  }
 
   // Ablauf (Sekunden)
-  const stopDur = stops.length > 14 ? 2.2 : 3.2;
+  const perPhoto = many ? 1.3 : 1.7;
+  const stopDur = sp => Math.min(7, (many ? 2.2 : 2.8) + perPhoto * Math.max(0, sp.imgs.length - 1));
   const travel = Math.min(26, Math.max(7, 5 + stops.length * 0.8));
   const seq = [{ type: 'intro', dur: 2.6 }];
   let at = 0;
-  const marks = [...stops.map(s => s.d), total];
+  const marks = [...stops.map(sp => sp.d), total];
   for (const [k, m] of marks.entries()) {
     const len = m - at;
     if (len > total * 0.003) seq.push({ type: 'move', from: at, to: m, dur: Math.max(0.9, travel * len / total) });
-    if (k < stops.length) seq.push({ type: 'stop', stop: stops[k], dur: stopDur });
+    if (k < stops.length) {
+      const sp = stops[k];
+      seq.push({ type: fullSet.has(sp) ? 'full' : 'stop', stop: sp, dur: stopDur(sp) + (fullSet.has(sp) ? 0.6 : 0) });
+    }
     at = m;
   }
   seq.push({ type: 'outro', dur: 4.2 });
   let t0 = 0; for (const s of seq) { s.start = t0; t0 += s.dur; }
   const duration = t0;
 
-  const pointAt = d => {
-    let i = cum.findIndex(c => c >= d); if (i <= 0) return { xy: P[0], idx: 1 };
-    const k = (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1);
-    return { xy: [P[i - 1][0] + (P[i][0] - P[i - 1][0]) * k, P[i - 1][1] + (P[i][1] - P[i - 1][1]) * k], idx: i };
-  };
   const ease = x => x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2;
   const clamp01 = x => Math.max(0, Math.min(1, x));
 
@@ -561,9 +603,59 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
     let d = 0, target = { cx: overview.cx, cy: overview.cy, s: overview.s }, card = null, intro = 0, outro = 0;
     if (seg.type === 'intro') { d = 0; intro = 1; }
     else if (seg.type === 'move') { d = seg.from + (seg.to - seg.from) * ease(k); const p = pointAt(d).xy; target = { cx: p[0], cy: p[1], s: followS }; }
-    else if (seg.type === 'stop') { d = seg.stop.d; target = { cx: seg.stop.xy[0], cy: seg.stop.xy[1] + (H * 0.16) / followS, s: followS * 1.08 }; card = { stop: seg.stop, k, dur: seg.dur }; }
+    else if (seg.type === 'stop' || seg.type === 'full') { d = seg.stop.d; target = { cx: seg.stop.xy[0], cy: seg.stop.xy[1] + (H * 0.16) / followS, s: followS * 1.08 }; card = { stop: seg.stop, k, dur: seg.dur, full: seg.type === 'full' }; }
     else { d = total; outro = k; }
     return { seg, k, d, target, card, intro, outro };
+  }
+
+  // Foto bildfüllend in einen Rahmen zeichnen (mit langsamem Zoom/Schwenk)
+  function drawCover(im, x, y, w, h, zoom = 1, panX = 0) {
+    const ar = w / h; let sw = im.width, sh = im.width / ar; if (sh > im.height) { sh = im.height; sw = sh * ar; }
+    const zw = sw / zoom, zh = sh / zoom;
+    const maxPan = (im.width - zw) / 2;
+    ctx.drawImage(im, (im.width - zw) / 2 + panX * maxPan, (im.height - zh) / 2, zw, zh, x, y, w, h);
+  }
+  // Welche Fotos sind gerade zu sehen? (Überblendung zwischen den Fotos einer Station)
+  function photoPhase(stop, k, dur) {
+    const n = stop.imgs.length; if (!n) return [];
+    const local = k * dur, slot = n > 1 ? dur / n : dur;
+    const idx = Math.min(n - 1, Math.floor(local / slot));
+    const into = local - idx * slot, fade = 0.4;
+    const out = [{ im: stop.imgs[idx], a: 1, p: clamp01(local / dur), i: idx }];
+    if (idx > 0 && into < fade) out.unshift({ im: stop.imgs[idx - 1], a: 1, p: clamp01(local / dur), i: idx - 1 }), out[1].a = into / fade;
+    return out;
+  }
+
+  function drawFull(st) {
+    const { stop, k, dur } = st.card;
+    const local = k * dur, a = Math.min(clamp01(local / 0.55), clamp01((dur - local) / 0.5));
+    if (a <= 0 || !stop.imgs.length) return;
+    ctx.save(); ctx.globalAlpha = ease(a);
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    for (const ph of photoPhase(stop, k, dur)) {
+      ctx.save(); ctx.globalAlpha = ease(a) * ph.a;
+      drawCover(ph.im, 0, 0, W, H, 1.02 + 0.09 * ph.p, (ph.i % 2 ? -1 : 1) * (ph.p - 0.5) * 0.5);
+      ctx.restore();
+    }
+    const g = ctx.createLinearGradient(0, H * 0.55, 0, H); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.78)');
+    ctx.fillStyle = g; ctx.fillRect(0, H * 0.55, W, H * 0.45);
+    const pad = Math.round(Math.min(W, H) * 0.07), lh = Math.round(Math.min(W, H) * (landscape ? 0.065 : 0.075));
+    ctx.font = `800 ${lh}px ${FONT}`; ctx.fillStyle = C.text;
+    const lines = wrapLines(ctx, stop.f.title, W - pad * 2, 2);
+    let y = H - pad - lh * 0.9 - (lines.length - 1) * lh * 1.1;
+    const slide = (1 - ease(clamp01(local / 0.8))) * 30;
+    lines.forEach(l => { ctx.fillText(l, pad, y + slide); y += lh * 1.1; });
+    ctx.font = `500 ${Math.round(lh * 0.5)}px ${FONT}`; ctx.fillStyle = 'rgba(242,240,235,.8)';
+    const meta = [fmtShort(stop.f.taken_at), stop.f.place_name, stop.f.country_code ? geo.countryName(stop.f.country_code) : ''].filter(Boolean).join(' · ');
+    ctx.fillText(wrapLines(ctx, meta, W - pad * 2, 1)[0] || '', pad, y - lh * 0.35 + slide);
+    if (stop.imgs.length > 1) {
+      const cur = photoPhase(stop, k, dur).slice(-1)[0].i;
+      for (let i = 0; i < stop.imgs.length; i++) {
+        ctx.beginPath(); ctx.arc(W - pad - (stop.imgs.length - 1 - i) * 18, pad, 5, 0, 7);
+        ctx.fillStyle = i === cur ? '#fff' : 'rgba(255,255,255,.4)'; ctx.fill();
+      }
+    }
+    ctx.restore();
   }
 
   function drawCard(st) {
@@ -576,25 +668,35 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
     const titleLines = wrapLines(ctx, stop.f.title, cardW - pad * 1.2, 2);
     const lh = Math.round(W * (landscape ? 0.032 : 0.062));
     const textH = pad * 0.8 + titleLines.length * lh + Math.round(lh * 0.95) + pad * 0.6;
-    const ph = stop.img ? Math.round(Math.min(cardW * 0.62, H - pad * 2 - textH)) : 0;
+    const ph = stop.imgs.length ? Math.round(Math.min(cardW * 0.62, H - pad * 2 - textH)) : 0;
     const chH = ph + textH;
     const cx = landscape ? W - cardW - pad : pad;
     const cy = H - chH - pad - (1 - ease(a)) * 60;
     ctx.save(); ctx.globalAlpha = a;
     ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 30;
     roundRect(ctx, cx, cy, cardW, chH, 26); ctx.fillStyle = 'rgba(22,24,28,.94)'; ctx.fill(); ctx.shadowBlur = 0;
-    if (stop.img) {
+    if (stop.imgs.length) {
       ctx.save(); roundRect(ctx, cx, cy, cardW, ph + 26, 26); ctx.clip();
-      const im = stop.img, ar = cardW / ph; let sw = im.width, sh = im.width / ar; if (sh > im.height) { sh = im.height; sw = sh * ar; }
-      const zoom = 1 + 0.06 * k; // leichter Ken-Burns-Effekt
-      ctx.drawImage(im, (im.width - sw / zoom) / 2, (im.height - sh / zoom) / 2, sw / zoom, sh / zoom, cx, cy, cardW, ph);
+      ctx.fillStyle = '#000'; ctx.fillRect(cx, cy, cardW, ph);
+      for (const p of photoPhase(stop, k, dur)) {
+        ctx.save(); ctx.globalAlpha = p.a;
+        drawCover(p.im, cx, cy, cardW, ph, 1 + 0.07 * p.p); // leichter Ken-Burns-Effekt
+        ctx.restore();
+      }
       ctx.restore();
+      if (stop.imgs.length > 1) { // Punkte: welches Foto gerade läuft
+        const cur = photoPhase(stop, k, dur).slice(-1)[0].i;
+        for (let i = 0; i < stop.imgs.length; i++) {
+          ctx.beginPath(); ctx.arc(cx + cardW - pad * 0.6 - (stop.imgs.length - 1 - i) * 16, cy + pad * 0.6, 4.5, 0, 7);
+          ctx.fillStyle = i === cur ? '#fff' : 'rgba(255,255,255,.45)'; ctx.fill();
+        }
+      }
     }
     let ty = cy + ph + pad * 0.8 + lh * 0.75;
     ctx.fillStyle = C.text; ctx.font = `700 ${Math.round(lh * 0.84)}px ${FONT}`;
     titleLines.forEach(l => { ctx.fillText(l, cx + pad * 0.6, ty); ty += lh; });
     ctx.fillStyle = C.muted; ctx.font = `500 ${Math.round(lh * 0.56)}px ${FONT}`;
-    const meta = [fmtShort(stop.f.taken_at), stop.f.place_name, stop.f.country_code ? geo.countryName(stop.f.country_code) : ''].filter(Boolean).join(' · ');
+    const meta = [fmtShort(stop.f.taken_at) + (stop.geo ? '' : ', ' + fmtTime(stop.f.taken_at) + ' Uhr'), stop.f.place_name, stop.f.country_code ? geo.countryName(stop.f.country_code) : ''].filter(Boolean).join(' · ');
     ctx.fillText(wrapLines(ctx, meta, cardW - pad * 1.2, 1)[0] || '', cx + pad * 0.6, ty - lh * 0.15);
     ctx.restore();
   }
@@ -657,7 +759,7 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
       const projDone = p => p === hp ? [(head.xy[0] - sx) * s, (head.xy[1] - sy) * s] : proj(p);
       drawRoute(ctx, [...done, Object.assign(hp, { t: done[done.length - 1]?.t })], projDone, { width: lw });
     }
-    stops.forEach((sp, i) => { if (sp.d <= st.d + 0.5) { const [x, y] = proj(sp.f); drawPin(ctx, x, y, i + 1, Math.max(13, W / 48)); } });
+    stops.forEach(sp => { if (sp.geo && sp.d <= st.d + 0.5) { const [x, y] = proj(sp.f); drawPin(ctx, x, y, sp.no, Math.max(13, W / 48)); } });
     if (st.seg.type !== 'intro' && st.seg.type !== 'outro') {
       const [hx, hy] = [(head.xy[0] - sx) * s, (head.xy[1] - sy) * s];
       const pulse = (Math.sin(t * 6) + 1) / 2;
@@ -665,7 +767,7 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
       ctx.beginPath(); ctx.arc(hx, hy, lw * 1.3, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
       ctx.beginPath(); ctx.arc(hx, hy, lw * 0.85, 0, 7); ctx.fillStyle = C.route; ctx.fill();
     }
-    if (st.card) drawCard(st);
+    if (st.card) { if (st.card.full) drawFull(st); else drawCard(st); }
     const sub = [b.first ? fmtShort(b.first) : '', `${Math.round(b.km).toLocaleString('de-DE')} km`, `${stops.length} Orte`].filter(Boolean).join(' · ');
     drawTitle(st.seg.type === 'intro' ? Math.min(1, st.k * 3, (1 - st.k) * 4 + 0.15) : 0, sub);
     if (st.seg.type === 'outro') { drawTitle(ease(clamp01(st.k * 1.5)) * 0.95, sub); drawOutro(st.k); }
@@ -681,7 +783,7 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
   onProgress(1, 'Bereit');
 
   return {
-    duration, usedTiles: base.usedTiles, stops: stops.length,
+    duration, usedTiles: base.usedTiles, stops: stops.length, photosShown: stops.reduce((n, sp) => n + sp.imgs.length, 0), fullMoments: fullSet.size,
     // audio: { buffer: AudioBuffer|null, sfx: bool, credit: 'Titel – Künstler' }
     play({ record = false, onTick = () => {}, audio = null } = {}) {
       return new Promise((resolve, reject) => {
@@ -712,7 +814,7 @@ export async function createFlyover(store, tripId, canvas, { landscape = false, 
           }
           if (audio.sfx) {
             for (const sgm of seq) {
-              if (sgm.type === 'stop') chime(ac, master, t0 + sgm.start + 0.12);
+              if (sgm.type === 'stop' || sgm.type === 'full') chime(ac, master, t0 + sgm.start + 0.12);
               if (sgm.type === 'move' && sgm.dur > 1.4) whoosh(ac, master, t0 + sgm.start, Math.min(1.6, sgm.dur * 0.6));
             }
           }

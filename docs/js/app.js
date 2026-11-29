@@ -987,7 +987,7 @@ async function viewFlyover(ctx, tripId) {
       fly = await createFly(canvas, landscape, (v, txt) => { if (ctx.alive()) $('#waittext').textContent = `${txt} ${Math.round(v * 100)} %`; });
       if (!ctx.alive()) return;
       $('#wait').hidden = true; $('#preview').disabled = false; $('#record').disabled = !supported;
-      $('#flyhint').textContent = `${Math.round(fly.duration)} Sekunden · ${fly.stops} Stationen · ${fly.usedTiles ? 'mit Kartenbild' : 'Offline-Karte (Länderumrisse)'}. ` + (supported ? 'Das Video wird in Echtzeit aufgenommen – Bildschirm anlassen und nicht die App wechseln.' : 'Dieser Browser kann keine Videos aufnehmen.');
+      $('#flyhint').textContent = `${Math.round(fly.duration)} Sekunden · ${fly.stops} Stationen · ${fly.photosShown} Fotos${fly.fullMoments ? ` (${fly.fullMoments}× bildfüllend)` : ''} · ${fly.usedTiles ? 'mit Kartenbild' : 'Offline-Karte (Länderumrisse)'}. ` + (supported ? 'Das Video wird in Echtzeit aufgenommen – Bildschirm anlassen und nicht die App wechseln.' : 'Dieser Browser kann keine Videos aufnehmen.');
     } catch (e) {
       $('#wait').innerHTML = `<p style="padding:20px;text-align:center">${esc(e.message)}</p>`;
     }
