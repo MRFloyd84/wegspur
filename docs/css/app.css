@@ -355,3 +355,8 @@ a.stats { color: inherit; }
 .catpick { display: flex; flex-wrap: wrap; gap: 8px; }
 .catpick button { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 999px; padding: 8px 12px; font-size: 14px; cursor: pointer; min-height: 40px; }
 .catpick button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+
+/* ---------- Verwalten / Löschen ---------- */
+.manage-row { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); }
+.manage-row .btn { min-height: 44px; }
+.hcard.trip { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

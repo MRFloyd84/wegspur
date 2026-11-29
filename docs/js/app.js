@@ -199,6 +199,52 @@ function bindCatBar() {
   $$('.catbar').forEach(bar => { const on = $('.catchip.on', bar); if (on) bar.scrollLeft = Math.max(0, on.offsetLeft - bar.clientWidth / 2 + on.offsetWidth / 2); });
 }
 
+// ---------- Löschen (gemeinsam genutzt) ----------
+async function confirmDeleteTrip(t, after = '#/start') {
+  const n = (await store.listFootprints({ tripId: t.id })).length;
+  if (!(await askConfirm(`„${t.title}“ löschen?${n ? ` Dabei werden auch ${n} Footprint${n === 1 ? '' : 's'} mit allen Fotos und die Route gelöscht.` : ''}`, 'Reise löschen'))) return false;
+  if (tracker.state?.tripId === t.id) await tracker.stop();
+  await store.deleteTrip(t.id);
+  toast('Reise gelöscht');
+  if (location.hash === after) route(); else location.replace(after);
+  return true;
+}
+async function confirmDeleteFootprint(f, after) {
+  if (!(await askConfirm(`Footprint „${f.title}“${f.photos?.length ? ` mit ${f.photos.length} Foto${f.photos.length === 1 ? '' : 's'}` : ''} löschen?`, 'Footprint löschen'))) return false;
+  await store.deleteFootprint(f.id);
+  toast('Footprint gelöscht');
+  location.replace(after || `#/reise/${f.trip_id}`);
+  return true;
+}
+
+// Lange auf eine Reise-Karte drücken → Menü (Öffnen, Bearbeiten, Löschen)
+async function tripMenu(id) {
+  const t = await store.getTrip(id); if (!t) return;
+  const p = openSheet(`<h3>${esc(t.title)}</h3>
+    <a class="btn ghost block" href="#/reise/${id}">Öffnen</a>
+    ${canEdit(t) ? `<a class="btn ghost block" href="#/reise/${id}/bearbeiten">Bearbeiten</a>
+    <button class="btn danger block" data-del>Reise löschen</button>` : ''}
+    <button class="btn ghost block" data-no>Abbrechen</button>`);
+  $$('a', p).forEach(a => a.onclick = closeSheet);
+  $('[data-no]', p).onclick = closeSheet;
+  $('[data-del]', p)?.addEventListener('click', () => { closeSheet(); confirmDeleteTrip(t, location.hash.split('?')[0] || '#/start'); });
+}
+(() => {
+  let timer = null, fired = false, startXY = null;
+  const card = e => e.target.closest?.('a.hcard.trip');
+  view.addEventListener('pointerdown', e => {
+    const c = card(e); if (!c) return;
+    fired = false; startXY = [e.clientX, e.clientY];
+    clearTimeout(timer);
+    timer = setTimeout(() => { fired = true; navigator.vibrate?.(15); tripMenu(c.getAttribute('href').split('/').pop()); }, 550);
+  });
+  const cancel = e => { if (startXY && e?.type === 'pointermove' && Math.hypot(e.clientX - startXY[0], e.clientY - startXY[1]) < 10) return; clearTimeout(timer); };
+  ['pointerup', 'pointercancel', 'pointerleave', 'pointermove'].forEach(ev => view.addEventListener(ev, cancel, true));
+  view.addEventListener('scroll', cancel, true);
+  view.addEventListener('contextmenu', e => { if (card(e)) e.preventDefault(); });
+  view.addEventListener('click', e => { if (fired && card(e)) { e.preventDefault(); e.stopPropagation(); fired = false; } }, true);
+})();
+
 function tripCard(t) {
   const live = tracker.state?.tripId === t.id ? '<span class="tracker-live">● Tracker aktiv</span>' : '';
   const cat = catInfo(t.category);
@@ -574,7 +620,7 @@ async function viewTripEdit(ctx, id) {
       <div class="seg" id="vis"><button data-v="kreis">👨‍👩‍👧 Mein Kreis</button><button data-v="privat">🔒 Nur ich</button></div>
       <div class="hint">„Mein Kreis“ = alle eingeladenen Familienmitglieder und Freunde.</div></div>
     <button class="btn primary block" id="save">${id ? 'Speichern' : 'Reise anlegen'}</button>
-    ${id ? '<button class="btn danger block" id="del" style="margin-top:12px">Reise löschen</button>' : ''}`;
+    ${id ? '<button class="btn danger block" id="del" style="margin-top:12px">🗑️ Reise löschen</button>' : ''}`;
   $('#catpick').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     const v = b.dataset.c, wasOn = b.classList.contains('on');
@@ -598,11 +644,7 @@ async function viewTripEdit(ctx, id) {
       location.replace(`#/reise/${saved.id}`);
     } catch (e) { toast(e.message); $('#save').disabled = false; }
   };
-  $('#del')?.addEventListener('click', async () => {
-    if (!(await askConfirm('Reise mit allen Footprints, Fotos und der Route löschen?'))) return;
-    if (tracker.state?.tripId === id) await tracker.stop();
-    await store.deleteTrip(id); toast('Reise gelöscht'); location.replace('#/ich');
-  });
+  $('#del')?.addEventListener('click', () => confirmDeleteTrip(t));
 }
 
 // ---------------------------------------------------------------------
@@ -651,7 +693,9 @@ async function viewTrip(ctx, id) {
     </div>` : ''}
     <div class="section-title">Verlauf</div>
     ${asc.length ? `<div class="timeline">${asc.map(f => `<div class="tl">${fpCard(f, { showAuthor: false })}</div>`).join('')}</div>`
-      : `<div class="empty"><p>Noch keine Footprints auf dieser Reise.</p>${isOwner ? `<a class="btn primary" href="#/footprint/neu?reise=${id}">Ersten Footprint posten</a>` : ''}</div>`}`;
+      : `<div class="empty"><p>Noch keine Footprints auf dieser Reise.</p>${isOwner ? `<a class="btn primary" href="#/footprint/neu?reise=${id}">Ersten Footprint posten</a>` : ''}</div>`}
+    ${isOwner ? `<div class="row manage-row"><a class="btn ghost" href="#/reise/${id}/bearbeiten">✎ Bearbeiten</a><button class="btn danger" data-deltrip>🗑️ Löschen</button></div>` : ''}`;
+  $('[data-deltrip]')?.addEventListener('click', () => confirmDeleteTrip(t));
 
   $('[data-track]')?.addEventListener('click', async () => { await toggleTracker(id); });
   view.querySelectorAll('[data-mem]').forEach(btn => btn.onclick = () => exportMemory(btn.dataset.mem, id));
@@ -667,11 +711,7 @@ async function viewTrip(ctx, id) {
       if (navigator.share) navigator.share({ title: t.title, url }).catch(() => {});
       else { await navigator.clipboard?.writeText(url); toast('Link kopiert (nur für Mitglieder sichtbar)'); }
     };
-    $('[data-del]', p).onclick = async () => {
-      if (!(await askConfirm('Reise mit allen Footprints, Fotos und der Route löschen?'))) return;
-      if (tracker.state?.tripId === id) await tracker.stop();
-      await store.deleteTrip(id); toast('Reise gelöscht'); location.replace('#/ich');
-    };
+    $('[data-del]', p).onclick = () => { closeSheet(); confirmDeleteTrip(t); };
   });
 
   const el = $('#tripmap');
@@ -722,6 +762,7 @@ async function viewFp(ctx, id) {
     ${f.body ? `<p style="line-height:1.55;white-space:pre-line;color:#e4e2dc">${esc(f.body)}</p>` : ''}
     ${SOCIAL ? `<div class="fp-actions" style="padding:6px 0 10px">${likeBtn(f)}${commentLink(f)}</div>` : ''}
     ${f.lat != null ? '<div class="minimap" id="fpmap" style="margin-top:12px"></div>' : ''}
+    ${isOwner ? `<div class="row manage-row"><a class="btn ghost" href="#/footprint/${id}/bearbeiten">✎ Bearbeiten</a><button class="btn danger" data-delfp>🗑️ Löschen</button></div>` : ''}
     ${SOCIAL ? `<div class="section-title" id="kommentare">Kommentare <small id="ccount"></small></div>
     <div id="comments"><div class="spinner" style="margin:10px auto"></div></div>
     <form class="comment-form" id="cform">
@@ -730,6 +771,7 @@ async function viewFp(ctx, id) {
       <button class="iconbtn" type="submit" aria-label="Senden" style="background:var(--accent);color:var(--accent-ink)">${I.send}</button>
     </form>` : ''}`;
   if (SOCIAL) setupComments(ctx, f);
+  $('[data-delfp]')?.addEventListener('click', () => confirmDeleteFootprint(f));
 
   const gal = $('#gal');
   if (gal && $('#gcount')) gal.addEventListener('scroll', () => { $('#gcount').textContent = `${Math.round(gal.scrollLeft / gal.clientWidth) + 1} / ${f.photos.length}`; }, { passive: true });
@@ -739,10 +781,7 @@ async function viewFp(ctx, id) {
       <a class="btn ghost block" href="#/footprint/${id}/bearbeiten">Bearbeiten</a>
       <button class="btn danger block" data-del>Löschen</button>`);
     $('a', p).onclick = closeSheet;
-    $('[data-del]', p).onclick = async () => {
-      if (!(await askConfirm('Footprint mit allen Fotos löschen?'))) return;
-      await store.deleteFootprint(id); toast('Gelöscht'); location.replace(`#/reise/${f.trip_id}`);
-    };
+    $('[data-del]', p).onclick = () => { closeSheet(); confirmDeleteFootprint(f); };
   });
 
   if (f.lat != null) {
@@ -1422,7 +1461,9 @@ async function viewFpEdit(ctx, id) {
       <div class="results" id="results"></div>
       <div class="row" style="margin-top:8px"><input class="input" id="place" placeholder="Ortsname" value="${esc(st.place_name)}"><span class="chip" id="cc" style="flex:none;align-self:center">${geo.flag(st.country_code) || '–'}</span></div>
     </div>
-    <button class="btn primary block" id="save" style="margin-top:8px">${id ? 'Speichern' : 'Footprint posten'}</button>`;
+    <button class="btn primary block" id="save" style="margin-top:8px">${id ? 'Speichern' : 'Footprint posten'}</button>
+    ${id ? '<button class="btn danger block" id="delfp" style="margin-top:12px">🗑️ Footprint löschen</button>' : ''}`;
+  $('#delfp')?.addEventListener('click', () => confirmDeleteFootprint(existing));
 
   // ---- Fotos ----
   function renderPhotos() {
