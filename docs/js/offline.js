@@ -124,7 +124,7 @@ export async function downloadArea({ name, bounds, detail, withPois }, { onProgr
       const pois = await fetchPois(bounds, signal);
       const st = await store('pois', 'readwrite');
       pois.forEach(p => st.put({ ...p, key: `${area.id}:${p.osm}`, area: area.id }));
-      area.pois = pois.length;
+      area.pois = pois.length; area.poiVersion = POI_VERSION;
     } catch (e) {
       if (e.name === 'AbortError') throw e;
       area.poiError = e.message;
@@ -140,8 +140,9 @@ export async function refreshPois(id, signal) {
   if (!area) throw new Error('Bereich nicht gefunden');
   const pois = await fetchPois(area.bounds, signal);
   const st = await store('pois', 'readwrite');
+  (await req(st.index('area').getAllKeys(area.id))).forEach(k => st.delete(k));
   pois.forEach(p => st.put({ ...p, key: `${area.id}:${p.osm}`, area: area.id }));
-  area.pois = pois.length; delete area.poiError;
+  area.pois = pois.length; area.poiVersion = POI_VERSION; delete area.poiError;
   await req((await store('areas', 'readwrite')).put(area));
   return area;
 }
@@ -173,6 +174,20 @@ export const POI_TYPES = {
   city_gate: ['🚪', 'Stadttor'], fort: ['🏯', 'Festung'], manor: ['🏡', 'Herrenhaus'],
 };
 export const poiInfo = type => POI_TYPES[type] || ['📍', 'Ort'];
+// Gruppen für die Filterleiste auf der Karte (off = standardmäßig ausgeblendet)
+export const POI_GROUPS = [
+  { id: 'museen', icon: '🏛️', label: 'Museen', types: ['museum', 'gallery'] },
+  { id: 'geschichte', icon: '🏰', label: 'Burgen & Geschichte', types: ['castle', 'ruins', 'fort', 'manor', 'city_gate', 'archaeological_site', 'monument'] },
+  { id: 'bauwerke', icon: '⛪', label: 'Kirchen & Türme', types: ['church', 'tower', 'windmill', 'lighthouse'] },
+  { id: 'natur', icon: '🌿', label: 'Natur & Aussicht', types: ['viewpoint', 'peak', 'waterfall', 'beach', 'cave_entrance', 'nature_reserve', 'park'] },
+  { id: 'freizeit', icon: '🎡', label: 'Freizeit', types: ['zoo', 'aquarium', 'theme_park', 'attraction'] },
+  { id: 'kunst', icon: '🎨', label: 'Kunst im Freien', types: ['artwork'], off: true },
+  { id: 'gedenken', icon: '🕯️', label: 'Gedenkorte', types: ['memorial'], off: true },
+];
+export const groupOf = type => POI_GROUPS.find(g => g.types.includes(type))?.id || 'freizeit';
+// Version der Hotspot-Abfrage: ältere Bereiche werden bei Gelegenheit neu geladen
+export const POI_VERSION = 2;
+const isStolperstein = t => /stolperstein/i.test(`${t.memorial || ''} ${t['memorial:type'] || ''} ${t.name || ''}`);
 
 function classify(t) {
   if (t.tourism && POI_TYPES[t.tourism]) return t.tourism;
@@ -192,7 +207,7 @@ export async function fetchPois(b, signal) {
   const bb = `${b.s.toFixed(5)},${b.w.toFixed(5)},${b.n.toFixed(5)},${b.e.toFixed(5)}`;
   const q = `[out:json][timeout:40];(
     nwr["tourism"~"^(attraction|museum|viewpoint|gallery|zoo|theme_park|aquarium|artwork)$"]["name"](${bb});
-    nwr["historic"~"^(castle|monument|memorial|ruins|archaeological_site|city_gate|fort|manor|church|tower|windmill)$"]["name"](${bb});
+    nwr["historic"~"^(castle|monument|memorial|ruins|archaeological_site|city_gate|fort|manor|church|tower|windmill)$"]["name"]["memorial"!="stolperstein"]["memorial:type"!="stolperstein"](${bb});
     nwr["man_made"~"^(lighthouse|windmill)$"]["name"](${bb});
     nwr["natural"~"^(peak|waterfall|beach|cave_entrance)$"]["name"](${bb});
     nwr["leisure"~"^(park|nature_reserve)$"]["name"]["wikidata"](${bb});
@@ -218,7 +233,7 @@ export async function fetchPois(b, signal) {
   for (const el of data.elements || []) {
     const t = el.tags || {};
     const lat = el.lat ?? el.center?.lat, lng = el.lon ?? el.center?.lon;
-    if (lat == null || !t.name) continue;
+    if (lat == null || !t.name || isStolperstein(t)) continue;  // Stolpersteine: tausende, überdecken alles andere
     const type = classify(t);
     // Wichtigkeit: Wikipedia/Wikidata-Eintrag, Museen/Burgen/Aussichtspunkte vorne
     const score = (t.wikipedia ? 4 : 0) + (t.wikidata ? 3 : 0) + (['museum', 'castle', 'viewpoint', 'attraction', 'zoo', 'theme_park', 'waterfall', 'peak'].includes(type) ? 2 : 0)

@@ -336,6 +336,8 @@ const routes = [
   [/^#\/reise\/([\w-]+)$/, viewTrip, ''],
   [/^#\/karte$/, viewMap, 'karte'],
   [/^#\/offline$/, viewOffline, 'karte'],
+  [/^#\/route$/, viewRoutePlan, 'karte'],
+  [/^#\/navi\/([\w-]+)$/, viewNav, 'karte'],
   [/^#\/entdecken$/, viewDiscover, 'entdecken'],
   [/^#\/benachrichtigungen$/, viewNotifications, 'start'],
   [/^#\/abgleich$/, viewSync, 'ich'],
@@ -783,7 +785,8 @@ async function viewFp(ctx, id) {
     <div class="meta" style="margin-bottom:10px"><span>${placeLine(f)}</span><a href="#/reise/${f.trip_id}" style="color:var(--accent)">🧳 ${esc(f.trip_title)}</a></div>
     ${f.body ? `<p style="line-height:1.55;white-space:pre-line;color:#e4e2dc">${esc(f.body)}</p>` : ''}
     ${SOCIAL ? `<div class="fp-actions" style="padding:6px 0 10px">${likeBtn(f)}${commentLink(f)}</div>` : ''}
-    ${f.lat != null ? '<div class="minimap" id="fpmap" style="margin-top:12px"></div>' : ''}
+    ${f.lat != null ? `<div class="minimap" id="fpmap" style="margin-top:12px"></div>
+      <a class="btn ghost block" style="margin-top:10px" href="#/route?to=${f.lat},${f.lng}&name=${encodeURIComponent(f.title || f.place_name || 'Footprint')}">🧭 Route hierher</a>` : ''}
     ${isOwner ? `<div class="row manage-row"><a class="btn ghost" href="#/footprint/${id}/bearbeiten">✎ Bearbeiten</a><button class="btn danger" data-delfp>🗑️ Löschen</button></div>` : ''}
     ${SOCIAL ? `<div class="section-title" id="kommentare">Kommentare <small id="ccount"></small></div>
     <div id="comments"><div class="spinner" style="margin:10px auto"></div></div>
@@ -1601,6 +1604,7 @@ async function viewMap(ctx) {
   view.innerHTML = `<div class="mapwrap"><div id="bigmap"></div>
     <div class="map-search"><span>In meiner Nähe</span>
       <button class="iconbtn ${showPois ? 'on' : ''}" id="poitoggle" aria-label="Sehenswürdigkeiten ein/aus" title="Sehenswürdigkeiten">⭐</button>
+      <a class="iconbtn" href="#/route" aria-label="Route planen" title="Route & Rundgang">🧭</a>
       <a class="iconbtn" href="#/offline" aria-label="Offline-Karten" title="Offline-Karten">${I.download}</a>
       <button class="iconbtn" id="locate" style="background:var(--accent);color:var(--accent-ink)" aria-label="Mein Standort">${I.locate}</button></div>
     <div class="map-sheet"><div class="grab"></div><div id="sheetseg"></div><div id="near"><div class="spinner" style="margin:10px auto"></div></div></div></div>`;
@@ -1608,11 +1612,21 @@ async function viewMap(ctx) {
   ctx.onLeave(() => map.remove());
   map.setView([51.3, 9.5], 5);
 
-  const [fps, pois, areas] = await Promise.all([
+  let [fps, allPois, areas] = await Promise.all([
     store.listFootprints({ limit: 1000 }).then(l => l.filter(f => f.lat != null)),
     off.allPois().catch(() => []), off.listAreas().catch(() => []),
   ]);
   if (!ctx.alive()) return;
+  let hidden = poiHidden(off);
+  let pois = allPois.filter(p => !hidden.has(off.groupOf(p.type)));
+  const refilter = () => { pois = allPois.filter(p => !hidden.has(off.groupOf(p.type))); };
+  // Ältere Bereiche (noch mit Stolpersteinen) im Hintergrund neu laden, wenn Internet da ist
+  const stale = areas.filter(a => (a.poiVersion || 1) < off.POI_VERSION && !a.poiError && a.pois > 0);
+  if (stale.length && navigator.onLine !== false) (async () => {
+    for (const a of stale) { try { await off.refreshPois(a.id); } catch {} }
+    if (!ctx.alive()) return;
+    allPois = await off.allPois().catch(() => allPois); refilter(); draw();
+  })();
   const focusArea = areas.find(a => a.id === ctx.query.get('bereich'));
   if (focusArea) { const b = focusArea.bounds; map.fitBounds([[b.s, b.w], [b.n, b.e]]); listMode = 'poi'; }
   else if (fps.length) map.fitBounds(fps.map(f => [f.lat, f.lng]), { padding: [60, 60], maxZoom: 12 });
@@ -1663,9 +1677,20 @@ async function viewMap(ctx) {
     const center = map.getCenter(), c = { lat: center.lat, lng: center.lng };
     const vb = map.getBounds();
     const nearPois = showPois && pois.length ? pois.filter(p => vb.contains([p.lat, p.lng])).map(p => ({ p, d: geo.distanceM(c, p) })).sort((a, b) => a.d - b.d) : [];
-    $('#sheetseg').innerHTML = nearPois.length || (showPois && pois.length)
-      ? `<div class="seg" style="margin-bottom:6px"><button data-lm="fp" class="${listMode === 'fp' ? 'on' : ''}">Meine Footprints</button><button data-lm="poi" class="${listMode === 'poi' ? 'on' : ''}">⭐ Hotspots (${nearPois.length})</button></div>` : '';
+    const chips = showPois && allPois.length && listMode === 'poi' ? `<div class="hscroll poibar">${off.POI_GROUPS.map(g => {
+        const n = allPois.filter(p => off.groupOf(p.type) === g.id).length;
+        return n ? `<button class="catchip ${hidden.has(g.id) ? '' : 'on'}" data-pg="${g.id}">${g.icon} ${esc(g.label)}<small>${n}</small></button>` : '';
+      }).join('')}</div>` : '';
+    $('#sheetseg').innerHTML = nearPois.length || (showPois && allPois.length)
+      ? `<div class="seg" style="margin-bottom:6px"><button data-lm="fp" class="${listMode === 'fp' ? 'on' : ''}">Meine Footprints</button><button data-lm="poi" class="${listMode === 'poi' ? 'on' : ''}">⭐ Hotspots (${nearPois.length})</button></div>${chips}` : '';
     $$('#sheetseg [data-lm]').forEach(b => b.onclick = () => { listMode = b.dataset.lm; renderList(); });
+    $$('#sheetseg [data-pg]').forEach(b => b.onclick = () => {
+      const keep = $('.poibar')?.scrollLeft || 0;
+      hidden.has(b.dataset.pg) ? hidden.delete(b.dataset.pg) : hidden.add(b.dataset.pg);
+      try { localStorage.setItem('wegspur.poihidden', JSON.stringify([...hidden])); } catch {}
+      refilter(); draw();
+      if ($('.poibar')) $('.poibar').scrollLeft = keep;
+    });
     if (listMode === 'poi' && showPois) {
       $('#near').innerHTML = nearPois.length ? nearPois.slice(0, 40).map(({ p, d }) => `<button class="list-item poi-item" data-poi="${esc(p.osm)}">
           <span class="thumb">${off.poiInfo(p.type)[0]}</span>
@@ -1689,10 +1714,21 @@ async function viewMap(ctx) {
     showPois = !showPois;
     try { localStorage.setItem('wegspur.pois', showPois ? '1' : '0'); } catch {}
     $('#poitoggle').classList.toggle('on', showPois);
-    if (!pois.length && showPois) toast('Noch keine Sehenswürdigkeiten gespeichert – lade über ⤓ einen Bereich herunter.', 4000);
+    if (!allPois.length && showPois) toast('Noch keine Sehenswürdigkeiten gespeichert – lade über ⤓ einen Bereich herunter.', 4000);
     if (!showPois) listMode = 'fp';
     draw();
   };
+
+  // Lange tippen: Route hierher / als Ziel merken
+  map.on('contextmenu', e => {
+    const { lat, lng } = e.latlng;
+    const pnl = openSheet(`<h3 style="margin-top:0">Dieser Punkt</h3><p class="hint">${lat.toFixed(5)}, ${lng.toFixed(5)}</p>
+      <a class="btn primary block" href="#/route?to=${lat},${lng}">🧭 Route hierher</a>
+      <button class="btn ghost block" style="margin-top:8px" data-addstop>➕ Zum Rundgang hinzufügen</button>
+      <a class="btn ghost block" style="margin-top:8px" href="#/footprint/neu?lat=${lat}&lng=${lng}">📍 Footprint hier posten</a>`);
+    $$('a[href^="#/"]', pnl).forEach(a => a.onclick = closeSheet);
+    $('[data-addstop]', pnl).onclick = () => { addStop({ lat, lng, name: 'Punkt auf der Karte' }); closeSheet(); };
+  });
 
   let meMarker = null;
   $('#locate').onclick = async () => {
@@ -1722,14 +1758,268 @@ async function poiSheet(p) {
       ${fee ? `<div>🎟️ ${esc(fee)}</div>` : ''}
       ${p.wheelchair === 'yes' ? '<div>♿ rollstuhlgerecht</div>' : ''}
     </div>
-    <a class="btn primary block" href="#/footprint/neu?lat=${p.lat}&lng=${p.lng}&name=${encodeURIComponent(p.name)}">📍 Hier einen Footprint posten</a>
+    <div class="row"><a class="btn primary" href="#/route?to=${p.lat},${p.lng}&name=${encodeURIComponent(p.name)}">🧭 Route hierher</a><button class="btn ghost" data-addstop>➕ Rundgang</button></div>
+    <a class="btn ghost block" style="margin-top:8px" href="#/footprint/neu?lat=${p.lat}&lng=${p.lng}&name=${encodeURIComponent(p.name)}">📍 Hier einen Footprint posten</a>
     <div class="row" style="margin-top:8px">
-      <a class="btn ghost" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}" target="_blank" rel="noopener">🧭 Route</a>
       ${wiki ? `<a class="btn ghost" href="${esc(wiki)}" target="_blank" rel="noopener">📖 Wikipedia</a>` : ''}
       ${p.website ? `<a class="btn ghost" href="${esc(p.website)}" target="_blank" rel="noopener">🌐 Website</a>` : ''}
     </div>
-    <p class="hint" style="margin-top:10px">Daten: © OpenStreetMap-Mitwirkende. Route, Wikipedia und Website brauchen Internet.</p>`);
+    <p class="hint" style="margin-top:10px">Daten: © OpenStreetMap-Mitwirkende. Route berechnen, Wikipedia und Website brauchen Internet. <a href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}" target="_blank" rel="noopener" style="color:var(--muted)">In Google Maps öffnen</a></p>`);
   $$('a[href^="#/"]', pnl).forEach(a => a.onclick = closeSheet);
+  $('[data-addstop]', pnl).onclick = () => { addStop({ lat: p.lat, lng: p.lng, name: p.name }); closeSheet(); };
+}
+
+// ---------------------------------------------------------------------
+//  Routen-Navigation: Planung (Ziel / Rundgang) und Live-Navigation
+// ---------------------------------------------------------------------
+function poiHidden(off) {
+  try { const v = localStorage.getItem('wegspur.poihidden'); if (v) return new Set(JSON.parse(v)); } catch {}
+  return new Set(off.POI_GROUPS.filter(g => g.off).map(g => g.id));
+}
+const PLAN_KEY = 'wegspur.plan';
+function loadPlan() {
+  try { const p = JSON.parse(localStorage.getItem(PLAN_KEY)); if (p && Array.isArray(p.stops)) return { mode: 'foot', back: false, optimize: true, ...p }; } catch {}
+  return { stops: [], mode: 'foot', back: false, optimize: true };
+}
+function savePlan(p) { try { localStorage.setItem(PLAN_KEY, JSON.stringify(p)); } catch {} }
+function addStop(pt) {
+  const plan = loadPlan();
+  if (plan.stops.some(s => geo.distanceM(s, pt) < 15)) { toast(`„${pt.name}“ ist schon im Rundgang.`); return; }
+  if (plan.stops.length >= 15) { toast('Höchstens 15 Ziele pro Rundgang.'); return; }
+  plan.stops.push({ lat: pt.lat, lng: pt.lng, name: pt.name || 'Ziel' });
+  savePlan(plan);
+  toast(`„${pt.name}“ zum Rundgang hinzugefügt (${plan.stops.length} ${plan.stops.length === 1 ? 'Ziel' : 'Ziele'}) – 🧭 auf der Karte öffnet die Planung.`, 4000);
+}
+const numPin = (n, cls = '') => L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14], html: `<div class="stop-pin ${cls}">${n}</div>` });
+
+async function viewRoutePlan(ctx) {
+  view.classList.add('full');
+  const [R, off] = await Promise.all([import('./route.js'), import('./offline.js')]);
+  const plan = loadPlan();
+  const to = ctx.query.get('to');
+  if (to) {
+    const [lat, lng] = to.split(',').map(Number);
+    if (isFinite(lat) && isFinite(lng)) plan.stops = [{ lat, lng, name: ctx.query.get('name') || 'Ziel' }];
+    savePlan(plan); history.replaceState(null, '', '#/route');
+  }
+  let rt = R.getCurrent() && !to ? R.getCurrent() : null;
+  let start = null, gpsState = 'wait', busy = false;
+  view.innerHTML = `<div class="mapwrap"><div id="rmap"></div>
+    <div class="map-search"><button class="iconbtn" data-back aria-label="Zurück">${I.back}</button><span>Route & Rundgang</span></div>
+    <div class="map-sheet route-sheet"><div class="grab"></div><div id="rsheet"></div></div></div>`;
+  const map = baseMap($('#rmap'));
+  ctx.onLeave(() => map.remove());
+  map.setView([51.3, 9.5], 5);
+  const stopLayer = L.layerGroup().addTo(map);
+  let line = null, meMarker = null;
+  const [allPois, saved] = await Promise.all([off.allPois().catch(() => []), R.listRoutes().catch(() => [])]);
+  if (!ctx.alive()) return;
+  const hidden = poiHidden(off);
+  const pois = allPois.filter(p => !hidden.has(off.groupOf(p.type)));
+
+  const invalidate = () => { rt = null; R.setCurrent(null); };
+  function points() {
+    const st = plan.stops;
+    const s = start ? { ...start, name: 'Start' } : st[0];
+    const rest = start ? st : st.slice(1);
+    const pts = [s, ...rest];
+    if (plan.back && pts.length > 1) pts.push({ ...s, name: start ? 'Start' : s.name });
+    return pts;
+  }
+  function drawMap(fit) {
+    stopLayer.clearLayers();
+    plan.stops.forEach((s, i) => L.marker([s.lat, s.lng], { icon: numPin(i + 1) }).addTo(stopLayer).on('click', () => toast(s.name)));
+    if (line) { line.remove(); line = null; }
+    if (rt) line = L.polyline(rt.coords, { color: '#ffb547', weight: 6, opacity: .95 }).addTo(map);
+    if (start) {
+      if (!meMarker) meMarker = L.marker([start.lat, start.lng], { icon: L.divIcon({ className: '', html: '<div class="me-dot"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }), zIndexOffset: 1000 }).addTo(map);
+      else meMarker.setLatLng([start.lat, start.lng]);
+    }
+    if (fit) {
+      const b = rt ? rt.coords : [...plan.stops.map(s => [s.lat, s.lng]), ...(start ? [[start.lat, start.lng]] : [])];
+      if (b.length > 1) map.fitBounds(b, { padding: [40, 40], paddingTopLeft: [20, 80], paddingBottomRight: [20, Math.round(innerHeight * .58)], maxZoom: 16 });
+      else if (b.length) map.setView(b[0], 15);
+    }
+  }
+  function render() {
+    const enough = (start ? 1 : 0) + plan.stops.length >= 2;
+    $('#rsheet').innerHTML = `
+      <div class="seg" style="margin-bottom:10px">${Object.entries(R.MODES).map(([k, m]) => `<button data-mode="${k}" class="${plan.mode === k ? 'on' : ''}">${m.icon} ${m.label}</button>`).join('')}</div>
+      ${rt ? `<div class="route-sum" style="margin-top:0"><b>${R.fmtDist(rt.length_m)}</b> · ${R.fmtTime(rt.time_s)} · ${R.MODES[rt.mode].icon} ${R.MODES[rt.mode].label}</div>
+        <div class="row"><button class="btn primary" id="rgo">▶ Navigation starten</button><button class="btn ghost" id="rsave" ${rt.saved ? 'disabled' : ''}>${rt.saved ? '✓ Gespeichert' : '💾 Speichern'}</button></div>
+        <details class="credits"><summary>Wegbeschreibung (${rt.maneuvers.length} Schritte)</summary>
+          <ol class="mvlist">${rt.maneuvers.map(m => `<li><span>${R.maneuverIcon(m)}</span><div>${esc(m.waypoint ? `Ziel erreicht: ${m.stopName}` : m.text)}${m.dist ? `<small>${R.fmtDist(m.dist)}</small>` : ''}</div></li>`).join('')}</ol></details>` : ''}
+      <div class="stops">
+        <div class="stop"><span class="stop-num start">●</span><span class="stop-name">${start ? 'Start: Mein Standort' : gpsState === 'wait' ? 'Standort wird gesucht …' : `Kein GPS – Start ist ${plan.stops[0] ? `„${esc(plan.stops[0].name)}“` : 'das erste Ziel'}`}</span></div>
+        ${plan.stops.map((s, i) => `<div class="stop"><span class="stop-num">${i + 1}</span><span class="stop-name">${esc(s.name)}</span>
+          ${i ? `<button class="iconbtn sm" data-up="${i}" aria-label="nach oben">↑</button>` : ''}<button class="iconbtn sm" data-rm="${i}" aria-label="entfernen">✕</button></div>`).join('')}
+      </div>
+      <p class="hint" style="margin:8px 0">${plan.stops.length ? 'Weitere Ziele: auf die Karte tippen oder Hotspot wählen.' : 'Tippe auf die Karte, um ein Ziel zu setzen – oder wähle einen Hotspot.'}</p>
+      <div class="row">${pois.length ? '<button class="btn ghost" data-pick>⭐ Hotspot hinzufügen</button>' : ''}${plan.stops.length ? '<button class="btn ghost" data-clear>Alle entfernen</button>' : ''}</div>
+      ${plan.stops.length >= 2 ? `<label class="row chk"><span>Beste Reihenfolge berechnen</span><input type="checkbox" id="ropt" ${plan.optimize ? 'checked' : ''}></label>` : ''}
+      ${plan.stops.length ? `<label class="row chk"><span>Zurück zum Start (Rundweg)</span><input type="checkbox" id="rback" ${plan.back ? 'checked' : ''}></label>` : ''}
+      ${rt ? ''         : `<button class="btn primary block" id="rcalc" style="margin-top:6px" ${enough && !busy ? '' : 'disabled'}>${busy ? 'Wird berechnet …' : 'Route berechnen'}</button>`}
+      <p class="hint" style="margin-top:8px">Berechnen braucht Internet. Gespeicherte Routen kannst du mit einer Offline-Karte auch ohne Netz ablaufen. Routing: Valhalla/FOSSGIS, © OpenStreetMap-Mitwirkende.</p>
+      ${saved.length ? `<div class="section-title" style="margin-top:14px">Gespeicherte Routen</div>${saved.map(s => `<div class="list-item">
+          <span class="thumb">${R.MODES[s.mode]?.icon || '🧭'}</span>
+          <span class="txt"><b>${esc(s.name)}</b><small>${R.fmtDist(s.length_m)} · ${R.fmtTime(s.time_s)} · ${fmtDate(s.created_at)}</small></span>
+          <button class="iconbtn sm" data-show="${s.id}" aria-label="Ansehen">🗺️</button><a class="iconbtn sm" href="#/navi/${s.id}" aria-label="Navigieren">▶</a><button class="iconbtn sm" data-delr="${s.id}" aria-label="Löschen">🗑️</button></div>`).join('')}` : ''}`;
+    bind();
+  }
+  const changed = () => { invalidate(); savePlan(plan); render(); drawMap(false); };
+  function bind() {
+    $$('[data-mode]').forEach(b => b.onclick = () => { plan.mode = b.dataset.mode; changed(); });
+    $$('[data-rm]').forEach(b => b.onclick = () => { plan.stops.splice(+b.dataset.rm, 1); changed(); });
+    $$('[data-up]').forEach(b => b.onclick = () => { const i = +b.dataset.up; [plan.stops[i - 1], plan.stops[i]] = [plan.stops[i], plan.stops[i - 1]]; plan.optimize = false; changed(); });
+    $('[data-clear]')?.addEventListener('click', () => { plan.stops = []; changed(); });
+    $('#ropt')?.addEventListener('change', e => { plan.optimize = e.target.checked; changed(); });
+    $('#rback')?.addEventListener('change', e => { plan.back = e.target.checked; changed(); });
+    $('[data-pick]')?.addEventListener('click', pickPoi);
+    $('#rcalc')?.addEventListener('click', calc);
+    $('#rgo')?.addEventListener('click', () => { R.setCurrent(rt); location.hash = `#/navi/${rt.id}`; });
+    $('#rsave')?.addEventListener('click', async () => {
+      const name = prompt('Name der Route', rt.name); if (name === null) return;
+      rt.name = name.trim() || rt.name; await R.saveRoute(rt); rt.saved = true;
+      saved.unshift(rt); toast('Route gespeichert'); render();
+    });
+    $$('[data-show]').forEach(b => b.onclick = async () => { rt = await R.getRoute(b.dataset.show); R.setCurrent(rt); render(); drawMap(true); });
+    $$('[data-delr]').forEach(b => b.onclick = async () => {
+      if (!(await askConfirm('Diese gespeicherte Route löschen?'))) return;
+      await R.deleteRoute(b.dataset.delr); saved.splice(saved.findIndex(s => s.id === b.dataset.delr), 1);
+      if (rt?.id === b.dataset.delr) invalidate(); render(); drawMap(false);
+    });
+  }
+  async function calc() {
+    if (busy) return;
+    busy = true; render();
+    try {
+      if (plan.optimize && plan.stops.length >= 2) {
+        const from = start || plan.stops[0];
+        plan.stops = start ? R.bestOrder(from, plan.stops, plan.back) : [plan.stops[0], ...R.bestOrder(from, plan.stops.slice(1), plan.back)];
+        savePlan(plan);
+      }
+      rt = await R.compute(points(), plan.mode);
+      R.setCurrent(rt);
+    } catch (e) { toast(e.message, 5000); }
+    busy = false;
+    if (!ctx.alive()) return;
+    render(); drawMap(!!rt);
+  }
+  function pickPoi() {
+    const c = map.getCenter();
+    const list = pois.map(p => ({ p, d: geo.distanceM({ lat: c.lat, lng: c.lng }, p) })).sort((a, b) => a.d - b.d).slice(0, 60);
+    const pnl = openSheet(`<h3 style="margin-top:0">Hotspot hinzufügen</h3><p class="hint">Sortiert nach Entfernung zur Kartenmitte.</p>
+      ${list.map(({ p, d }) => { const on = plan.stops.some(s => geo.distanceM(s, p) < 15);
+        return `<button class="list-item poi-item" data-add="${esc(p.osm)}"><span class="thumb">${off.poiInfo(p.type)[0]}</span>
+        <span class="txt"><b>${esc(p.name)}</b><small>${esc(off.poiInfo(p.type)[1])} · ${R.fmtDist(d)}</small></span><span class="addmark">${on ? '✓' : '＋'}</span></button>`; }).join('')}
+      <button class="btn primary block" style="margin-top:10px" data-done>Fertig</button>`);
+    $$('[data-add]', pnl).forEach(b => b.onclick = () => {
+      const p = pois.find(x => x.osm === b.dataset.add);
+      const i = plan.stops.findIndex(s => geo.distanceM(s, p) < 15);
+      if (i >= 0) plan.stops.splice(i, 1);
+      else if (plan.stops.length < R.MAX_STOPS) plan.stops.push({ lat: p.lat, lng: p.lng, name: p.name });
+      else return toast(`Höchstens ${R.MAX_STOPS} Ziele.`);
+      $('.addmark', b).textContent = i >= 0 ? '＋' : '✓';
+      changed();
+    });
+    $('[data-done]', pnl).onclick = () => { closeSheet(); drawMap(true); };
+  }
+  map.on('click', e => {
+    if (plan.stops.length >= R.MAX_STOPS) return toast(`Höchstens ${R.MAX_STOPS} Ziele.`);
+    const near = pois.map(p => ({ p, d: geo.distanceM({ lat: e.latlng.lat, lng: e.latlng.lng }, p) })).sort((a, b) => a.d - b.d)[0];
+    const pt = near && near.d < 40 ? { lat: near.p.lat, lng: near.p.lng, name: near.p.name } : { lat: e.latlng.lat, lng: e.latlng.lng, name: `Punkt ${plan.stops.length + 1}` };
+    plan.stops.push(pt); changed();
+  });
+
+  render(); drawMap(true);
+  try { start = await geo.getPosition(10000); gpsState = 'ok'; } catch { gpsState = 'fail'; }
+  if (!ctx.alive()) return;
+  render(); drawMap(!rt && !plan.stops.length ? false : !rt);
+  if (start && !plan.stops.length) map.setView([start.lat, start.lng], 15);
+}
+
+async function viewNav(ctx, id) {
+  view.classList.add('full');
+  const R = await import('./route.js');
+  const rt0 = await R.findRoute(id);
+  if (!ctx.alive()) return;
+  if (!rt0) {
+    view.innerHTML = `${backBar('Navigation')}<div class="empty"><div class="art">🧭</div><h2>Route nicht gefunden</h2><p>Nicht gespeicherte Routen gehen beim Neuladen verloren.</p><a class="btn primary" href="#/route">Neue Route planen</a></div>`;
+    return;
+  }
+  tabs.classList.add('hide');
+  view.innerHTML = `<div class="navwrap"><div id="nmap"></div>
+    <div class="nav-top" id="ntop"><div class="nav-ico">🛰️</div><div class="nav-txt"><b>Standort wird gesucht …</b><small>${esc(rt0.name)}</small></div></div>
+    <button class="iconbtn nav-center" id="ncenter" hidden aria-label="Zentrieren">${I.locate}</button>
+    <div class="nav-bot"><div id="nstat" class="nav-stat"><b>${R.fmtDist(rt0.length_m)}</b><small>${R.fmtTime(rt0.time_s)}</small></div>
+      ${R.voiceSupported() ? `<button class="iconbtn" id="nvoice" aria-label="Sprachansage">${R.isVoiceOn() ? '🔊' : '🔇'}</button>` : ''}
+      <button class="btn danger" id="nend">Beenden</button></div></div>`;
+  const map = baseMap($('#nmap'), { layers: false });
+  const zoom = { foot: 17, bike: 16, car: 15 }[rt0.mode] || 17;
+  let rt = null, done = null, todo = null, follow = true, lastPos = null;
+  const meIcon = deg => L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17], html: `<div class="nav-me" style="transform:rotate(${deg || 0}deg)"><span></span></div>` });
+  let me2 = null;
+  const pins = L.layerGroup().addTo(map);
+  function drawRoute(r) {
+    rt = r; done?.remove(); todo?.remove();
+    done = L.polyline([], { color: '#8a8f98', weight: 6, opacity: .8 }).addTo(map);
+    todo = L.polyline(r.coords, { color: '#ffb547', weight: 7, opacity: .95 }).addTo(map);
+    pins.clearLayers();
+    const arr = r.points.slice(1);
+    arr.forEach((p, i) => {
+      const lastOne = i === arr.length - 1;
+      if (lastOne && arr.length > 1 && geo.distanceM(p, r.points[0]) < 15) return; // Rundweg zurück zum Start
+      L.marker([p.lat, p.lng], { icon: numPin(lastOne ? '🏁' : i + 1, 'nav'), interactive: false }).addTo(pins);
+    });
+  }
+  drawRoute(rt0);
+  map.fitBounds(rt0.coords, { padding: [60, 60] });
+  map.on('dragstart', () => { follow = false; $('#ncenter').hidden = false; });
+  $('#ncenter').onclick = () => { follow = true; $('#ncenter').hidden = true; if (lastPos) map.setView([lastPos.lat, lastPos.lng], zoom); };
+
+  const nav = R.createNavigator(rt0, {
+    onReroute: pts => R.compute(pts, rt0.mode),
+    onUpdate: st => {
+      if (!ctx.alive()) return;
+      if (st.error && lastPos && !/Zugriff/.test(st.error)) return; // kurzer GPS-Aussetzer: letzte Anzeige stehen lassen
+      if (st.error) { $('#ntop').innerHTML = `<div class="nav-ico">🛰️</div><div class="nav-txt"><b>${esc(st.error)}</b></div>`; return; }
+      if (st.route !== rt) drawRoute(st.route);
+      const { pos, snap } = st; lastPos = pos;
+      const segDeg = rt.coords[snap.seg + 1] ? R.bearing({ lat: rt.coords[snap.seg][0], lng: rt.coords[snap.seg][1] }, { lat: rt.coords[snap.seg + 1][0], lng: rt.coords[snap.seg + 1][1] }) : 0;
+      const deg = pos.heading != null && !isNaN(pos.heading) && pos.speed > 0.8 ? pos.heading : segDeg;
+      if (!me2) me2 = L.marker([pos.lat, pos.lng], { icon: meIcon(deg), zIndexOffset: 1000, interactive: false }).addTo(map);
+      else { me2.setLatLng([pos.lat, pos.lng]); const el = me2.getElement()?.firstChild; if (el) el.style.transform = `rotate(${deg}deg)`; }
+      done.setLatLngs([...rt.coords.slice(0, snap.seg + 1), snap.point]);
+      todo.setLatLngs([snap.point, ...rt.coords.slice(snap.seg + 1)]);
+      if (follow) map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), zoom - 1), { animate: true });
+      const eta = new Date(Date.now() + st.timeLeft * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+      $('#nstat').innerHTML = `<b>${R.fmtDist(st.left + (st.offRoute ? st.snap.off : 0))}</b><small>${R.fmtTime(st.timeLeft)} · an ${eta}</small>`;
+      const top = $('#ntop');
+      if (st.arrived) {
+        const last = rt.maneuvers.at(-1);
+        top.className = 'nav-top ok';
+        top.innerHTML = `<div class="nav-ico">🏁</div><div class="nav-txt"><b>Ziel erreicht</b><small>${esc(last?.stopName || '')}</small></div>
+          <a class="btn primary" href="#/footprint/neu?lat=${pos.lat}&lng=${pos.lng}&name=${encodeURIComponent(last?.stopName || '')}">📍 Posten</a>`;
+      } else if (st.offRoute) {
+        top.className = 'nav-top warn';
+        top.innerHTML = `<div class="nav-ico"><span class="nav-arrow" style="transform:rotate(${st.back.deg}deg)">⬆</span></div><div class="nav-txt"><b>Abseits der Route</b>
+          <small>${st.rerouting ? 'Neue Route wird berechnet …' : `Route liegt ${R.fmtDist(st.back.dist)} Richtung ${R.compass(st.back.deg)}${navigator.onLine === false ? ' · ohne Internet keine Neuberechnung' : ''}`}${st.rerouteError ? ` · ${esc(st.rerouteError)}` : ''}</small></div>`;
+      } else if (st.next) {
+        const after = rt.maneuvers[st.nextIdx + 1];
+        top.className = 'nav-top';
+        top.innerHTML = `<div class="nav-ico">${R.maneuverIcon(st.next)}</div><div class="nav-txt"><b>${R.fmtDist(st.toNext)}</b>
+          <span>${esc(st.next.waypoint ? `Ziel: ${st.next.stopName}` : st.next.text)}</span>
+          ${after && st.toNext < 250 && !after.waypoint ? `<small>danach ${R.maneuverIcon(after)} ${esc(after.text)}</small>` : ''}</div>`;
+      }
+    },
+  });
+  try { await nav.start(); } catch (e) { toast(e.message, 5000); }
+  const onVis = () => { if (document.visibilityState === 'visible') nav.regainWake(); };
+  document.addEventListener('visibilitychange', onVis);
+  ctx.onLeave(() => { nav.stop(); document.removeEventListener('visibilitychange', onVis); tabs.classList.remove('hide'); map.remove(); });
+  $('#nvoice')?.addEventListener('click', e => { R.setVoice(!R.isVoiceOn()); e.currentTarget.textContent = R.isVoiceOn() ? '🔊' : '🔇'; if (R.isVoiceOn()) R.say('Sprachansage an.'); });
+  $('#nend').onclick = () => goBack('#/route');
+  window.__wegspurNav = nav; // für Tests
 }
 
 // ---------------------------------------------------------------------

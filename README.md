@@ -12,6 +12,7 @@ Mit Mitreisenden gleichst du über **eine Datei in einem geteilten iCloud-Drive-
 | **Start** | GPS-Tracker-Schalter, „Neue Reise“, Reisen als Karten, **Filterleiste nach Reiseart** (Städtereise, Roadtrip, Wandern, Camping … oder eigene), Tagebuch aller Footprints, Abgleich-Leiste |
 | **Footprint (+)** | Mehrere Fotos (werden verkleinert), Ort und Zeit automatisch aus den Foto-Daten, sonst aktueller Standort, Ortssuche, Pin auf der Karte verschieben |
 | **Karte** | Alle Footprints als Foto-Pins mit Gruppierung, „In meiner Nähe“, Liste nach Entfernung, Karte oder Satellit, ⭐ **Hotspots** (Sehenswürdigkeiten) mit Details |
+| **Route & Rundgang** | Eigene Navigation zu Fuß, mit dem Rad oder Auto: Ziel aus Hotspot, Footprint oder per Lang-Tippen; Rundgang mit bis zu 15 Zielen und bester Reihenfolge; deutsche Ansagen; gespeicherte Routen auch offline ablaufen |
 | **Offline-Karten** | Bereich per Rahmen frei wählen, Detailstufe (Übersicht/Straßen/Detail), Größe vorab, Download mit Fortschritt und Abbrechen, Sehenswürdigkeiten aus OpenStreetMap mitspeichern, Bereiche verwalten/löschen; auch direkt von einer Reise aus |
 | **Statistik** | Weltkarte mit besuchten Ländern, Anteil an der Welt, Kontinente, km, „× um die Erde“, Reisetage, Jahr für Jahr, Extrempunkte, Länderliste |
 | **Ich** | Profil, Kennzahlen, Länder, alle Reisen |
@@ -23,10 +24,18 @@ Mit Mitreisenden gleichst du über **eine Datei in einem geteilten iCloud-Drive-
 - Die App startet ohne Internet (Service Worker).
 - **Karte:** [OpenFreeMap](https://openfreemap.org), eine Vektorkarte auf Basis von OpenStreetMap. Kostenlos, ohne API-Schlüssel und ohne Konto, dargestellt mit MapLibre GL in Leaflet. (CARTO verlangt seit Herbst 2026 einen API-Schlüssel und wird nicht mehr genutzt.)
 - **Offline-Karten:** Karte → ⤓ (oder auf einer Reise „Karte dieser Reise offline speichern“). Mit dem Rahmen wählst du das Gebiet, dazu die Detailstufe (Zoom 12/13/14, darüber wird die Vektorkarte scharf hochskaliert). Die App zeigt vorher die Zahl der Kartenteile und die Größe. Nach den Regeln von OpenFreeMap sind es pro Download höchstens 3000 Kartenteile und 50 MB, mit höchstens 4 gleichzeitigen Anfragen. Größere Gebiete teilst du in mehrere Bereiche auf. Stil, Symbole und Schriften werden mitgespeichert. Heruntergeladene Bereiche werden nie automatisch gelöscht.
-- **Hotspots:** Museen, Burgen und Schlösser, Aussichtspunkte, Denkmäler, Kirchen, Zoos, Gipfel, Wasserfälle, Strände, Naturschutzgebiete … aus OpenStreetMap (Overpass-API), bis zu 500 je Bereich, sortiert nach Bedeutung. Offline verfügbar sind Name, Art, Beschreibung, Adresse, Öffnungszeiten und Eintritt. Ein Tipp auf einen Hotspot öffnet „Hier einen Footprint posten“ mit fertig eingetragenem Ort.
+- **Hotspots:** Museen, Burgen und Schlösser, Aussichtspunkte, Denkmäler, Kirchen, Zoos, Gipfel, Wasserfälle, Strände, Naturschutzgebiete … aus OpenStreetMap (Overpass-API), bis zu 500 je Bereich, sortiert nach Bedeutung. Offline verfügbar sind Name, Art, Beschreibung, Adresse, Öffnungszeiten und Eintritt. Ein Tipp auf einen Hotspot öffnet „Hier einen Footprint posten“ mit fertig eingetragenem Ort. Stolpersteine werden nicht geladen; über die Filterleiste (Museen · Burgen & Geschichte · Kirchen & Türme · Natur & Aussicht · Freizeit · Kunst im Freien · Gedenkorte) blendest du Arten ein und aus. Kunst im Freien und Gedenkorte sind anfangs aus.
 - Zusätzlich bleiben Kartenteile, die du angesehen hast, gespeichert (bis ca. 3000).
 - Satellitenbilder (Esri) dürfen laut Nutzungsbedingungen nicht offline gespeichert werden, deshalb wird nur die Straßenkarte heruntergeladen.
 - Das Land eines Footprints wird ohne Internet erkannt. Nur der Ortsname und die Ortssuche brauchen eine Verbindung.
+
+## Route & Rundgang
+
+- **Starten:** Karte → 🧭, im Hotspot „🧭 Route hierher“ oder „➕ Rundgang“, auf einem Footprint „🧭 Route hierher“, oder lange auf die Karte tippen.
+- **Planen:** Start ist dein Standort. Weitere Ziele setzt du per Tipp auf die Karte oder über „⭐ Hotspot hinzufügen“. Bei mehreren Zielen berechnet die App die kürzeste Reihenfolge, auf Wunsch als Rundweg zurück zum Start.
+- **Navigieren:** Große Anzeige der nächsten Abbiegung, Restweg und Ankunftszeit, Ansagen über die Sprachausgabe des Handys (🔊/🔇). Der Bildschirm bleibt an. Wer abweicht, bekommt mit Internet automatisch eine neue Route, ohne Internet einen Pfeil zurück zur Route.
+- **Offline:** Berechnen braucht Internet (Valhalla-Server von FOSSGIS, OpenStreetMap-Daten, höchstens eine Anfrage pro Sekunde). Eine gespeicherte Route läuft mit einer Offline-Karte des Gebiets komplett ohne Netz.
+- **Grenzen:** keine Verkehrsinfos und keine Spurempfehlung. Für lange Autofahrten bleibt eine klassische Navi-App besser.
 
 ## Abgleich mit Mitreisenden (iCloud Drive)
 
