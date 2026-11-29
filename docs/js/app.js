@@ -1,0 +1,1111 @@
+// =====================================================================
+//  WEGSPUR – App (Router + Ansichten)
+// =====================================================================
+import { CONFIG } from './config.js';
+import { createLocalStore } from './store-local.js';
+import { createSupabaseStore } from './store-supabase.js';
+import * as geo from './geo.js';
+import { seedDemo } from './demo-seed.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const view = $('#view');
+const tabs = $('#tabs');
+
+const store = CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY
+  ? createSupabaseStore(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY)
+  : createLocalStore();
+let me = null;
+const tracker = geo.createTracker(store, st => {
+  const info = document.getElementById('trk-info');
+  if (info && st) info.innerHTML = `${esc(st.tripTitle)}<br>${st.points || 0} Punkte`;
+});
+
+// ---------------------------------------------------------------------
+//  Kleine Helfer
+// ---------------------------------------------------------------------
+export const LOGO = `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="12" fill="none" stroke="#ffb547" stroke-width="3.5"/><path d="M11 37c7-1 6-10 13-12s9-6 10-12" fill="none" stroke="#4fc3b0" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="0.5 6"/><circle cx="34" cy="13" r="4.5" fill="#ffb547"/></svg>`;
+
+const I = {
+  back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+  menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+  dots: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>',
+  locate: '<svg viewBox="0 0 24 24"><path d="M3 11l18-8-8 18-2-8z"/></svg>',
+  heart: '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.6-9 9-9 9z"/></svg>',
+  compass: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>',
+  comment: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+  send: '<svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-7z"/></svg>',
+  share: '<svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>',
+};
+
+function toast(msg, ms = 2600) {
+  const t = $('#toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+function openSheet(html) {
+  const s = $('#sheet');
+  s.innerHTML = `<div class="panel">${html}</div>`;
+  s.hidden = false;
+  s.onclick = e => { if (e.target === s) closeSheet(); };
+  return $('.panel', s);
+}
+function closeSheet() { const s = $('#sheet'); s.hidden = true; s.innerHTML = ''; }
+
+function askConfirm(text, okLabel = 'Löschen') {
+  return new Promise(resolve => {
+    const p = openSheet(`<h3>${esc(text)}</h3>
+      <button class="btn danger block" data-ok>${esc(okLabel)}</button>
+      <button class="btn ghost block" data-no>Abbrechen</button>`);
+    $('[data-ok]', p).onclick = () => { closeSheet(); resolve(true); };
+    $('[data-no]', p).onclick = () => { closeSheet(); resolve(false); };
+  });
+}
+
+const fmtDate = d => d ? new Date(d.length === 10 ? d + 'T12:00' : d).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const fmtDateTime = d => new Date(d).toLocaleString('de-DE', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+function fmtRange(a, b) {
+  if (!a && !b) return '';
+  if (a && !b) return `seit ${fmtDate(a)}`;
+  if (!a) return `bis ${fmtDate(b)}`;
+  return a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(b)}`;
+}
+function ago(iso) {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (s < 60) return 'gerade eben';
+  if (s < 3600) return `vor ${Math.floor(s / 60)} Min.`;
+  if (s < 86400) return `vor ${Math.floor(s / 3600)} Std.`;
+  if (s < 86400 * 7) return `vor ${Math.floor(s / 86400)} Tag${s >= 172800 ? 'en' : ''}`;
+  return fmtDate(iso);
+}
+const toLocalInput = d => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
+const fromLocalInput = s => new Date(s).toISOString();
+const today = () => new Date().toISOString().slice(0, 10);
+
+function hue(str) { let h = 0; for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+const placeholderBg = seed => `linear-gradient(135deg, hsl(${hue(seed)} 45% 32%), hsl(${(hue(seed) + 50) % 360} 50% 18%))`;
+const bgStyle = (url, seed) => url ? `background-image:url('${url}')` : `background:${placeholderBg(seed)}`;
+
+function avatar(p, cls = '') {
+  const initial = esc((p?.display_name || '?').trim()[0]?.toUpperCase() || '?');
+  return p?.avatar_url
+    ? `<span class="avatar ${cls}" style="background-image:url('${p.avatar_url}')"></span>`
+    : `<span class="avatar ${cls}">${initial}</span>`;
+}
+
+function placeLine(fp) {
+  if (!fp.place_name && !fp.country_code) return '';
+  return `📍 ${esc(fp.place_name || geo.countryName(fp.country_code))} ${geo.flag(fp.country_code)}`;
+}
+
+function tripCard(t) {
+  const live = tracker.state?.tripId === t.id ? '<span class="tracker-live">● Tracker aktiv</span>' : '';
+  return `<a class="hcard trip" href="#/reise/${t.id}" style="${bgStyle(t.cover_url, t.id)}">
+    ${live}<div class="t">${esc(t.title)}</div><div class="s">${esc(fmtRange(t.start_date, t.end_date) || (t.owner?.display_name ?? ''))}</div></a>`;
+}
+
+function fpCard(fp, { showAuthor = true } = {}) {
+  const ph = fp.photos?.[0];
+  return `<article class="fp-card">
+    ${showAuthor ? `<a class="fp-head" href="#/u/${fp.owner_id}">${avatar(fp.author)}<div class="who"><b>${esc(fp.author?.display_name)}</b><small>${esc(fp.trip_title)} · ${ago(fp.taken_at)}</small></div></a>` : ''}
+    <a href="#/footprint/${fp.id}">
+      ${ph ? `<div class="fp-photo" style="background-image:url('${ph.url}')"></div>` : ''}
+      <div class="fp-body"><h3>${esc(fp.title)}</h3>
+        <div class="meta"><span>${placeLine(fp)}</span><span>${fmtDate(fp.taken_at)}</span>${fp.photos?.length > 1 ? `<span>📷 ${fp.photos.length}</span>` : ''}</div>
+        ${fp.body ? `<p class="clamp">${esc(fp.body)}</p>` : ''}
+      </div>
+    </a>
+    <div class="fp-actions">${likeBtn(fp)}${commentLink(fp)}</div>
+  </article>`;
+}
+const commentLink = fp => `<a class="like" href="#/footprint/${fp.id}?kommentare=1">${I.comment}<span>${fp.comment_count || ''}</span></a>`;
+const likeBtn = fp => `<button class="like ${fp.liked ? 'on' : ''}" data-like="${fp.id}">${I.heart}<span>${fp.like_count || ''}</span></button>`;
+
+const spinner = () => { view.innerHTML = '<div class="spinner"></div>'; };
+
+function backBar(title, right = '') {
+  return `<div class="topbar"><button class="iconbtn" data-back>${I.back}</button><div class="pagetitle">${esc(title)}</div>${right}</div>`;
+}
+function goBack(fallback = '#/start') { history.length > 1 ? history.back() : (location.hash = fallback); }
+
+// Leaflet-Grundkarte
+function baseMap(el, opts = {}) {
+  const map = L.map(el, { zoomControl: false, attributionControl: true, ...opts });
+  // Offline-Länderumrisse unter den Kacheln: Karte bleibt auch ohne Internet lesbar
+  map.createPane('land').style.zIndex = 150;
+  geo.getWorld().then(({ features }) => {
+    if (!map._loaded && !map._container) return;
+    L.geoJSON({ type: 'FeatureCollection', features }, {
+      pane: 'land', interactive: false,
+      style: { color: '#4a525d', weight: 0.8, fillColor: '#2c323a', fillOpacity: 1 },
+    }).addTo(map);
+  }).catch(() => {});
+  const dark = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 19, subdomains: 'abcd',
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OSM</a> © <a href="https://carto.com/">CARTO</a>',
+  });
+  const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19, attribution: 'Bilder © Esri',
+  });
+  (localStorage.getItem('wegspur.layer') === 'sat' ? sat : dark).addTo(map);
+  map.on('baselayerchange', e => localStorage.setItem('wegspur.layer', e.layer === sat ? 'sat' : 'dark'));
+  if (opts.layers !== false) L.control.layers({ Karte: dark, Satellit: sat }, null, { position: 'bottomright' }).addTo(map);
+  return map;
+}
+function photoPin(fp, cls = '', count = 0) {
+  const ph = fp.photos?.[0]?.url;
+  const size = cls === 'sm' ? 34 : 52;
+  return L.divIcon({
+    className: '', iconSize: [size, size], iconAnchor: [size / 2, size / 2],
+    html: `<div class="pin ${cls}" style="${ph ? `background-image:url('${ph}')` : ''}">${ph ? '' : '📍'}${count > 1 ? `<span class="pin-num">${count}</span>` : ''}</div>`,
+  });
+}
+
+// ---------------------------------------------------------------------
+//  Router
+// ---------------------------------------------------------------------
+let navToken = 0;
+let cleanups = [];
+
+const routes = [
+  [/^#\/start$/, viewStart, 'start'],
+  [/^#\/ich$/, viewMe, 'ich'],
+  [/^#\/profil$/, viewProfileEdit, 'ich'],
+  [/^#\/statistik$/, viewStats, 'ich'],
+  [/^#\/u\/([\w-]+)\/statistik$/, viewStats, 'entdecken'],
+  [/^#\/u\/([\w-]+)$/, viewUser, 'entdecken'],
+  [/^#\/footprint\/neu$/, viewFpEdit, 'footprint'],
+  [/^#\/footprint\/([\w-]+)\/bearbeiten$/, viewFpEdit, ''],
+  [/^#\/footprint\/([\w-]+)$/, viewFp, ''],
+  [/^#\/reise\/neu$/, viewTripEdit, ''],
+  [/^#\/reise\/([\w-]+)\/bearbeiten$/, viewTripEdit, ''],
+  [/^#\/reise\/([\w-]+)$/, viewTrip, ''],
+  [/^#\/karte$/, viewMap, 'karte'],
+  [/^#\/entdecken$/, viewDiscover, 'entdecken'],
+  [/^#\/benachrichtigungen$/, viewNotifications, 'start'],
+  [/^#\/login$/, viewLogin, ''],
+];
+
+async function route() {
+  const token = ++navToken;
+  cleanups.forEach(fn => { try { fn(); } catch {} });
+  cleanups = [];
+  closeSheet();
+
+  const [path, qs] = (location.hash || '#/start').split('?');
+  const query = new URLSearchParams(qs || '');
+
+  if (!(await store.session())) { if (path !== '#/login') { location.replace('#/login'); return; } }
+  else if (!me) me = await store.me();
+
+  const hit = routes.find(([re]) => re.test(path));
+  if (!hit) { location.replace('#/start'); return; }
+  const [re, fn, tab] = hit;
+  const params = path.match(re).slice(1);
+
+  $$('#tabs a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
+  tabs.classList.toggle('hide', path === '#/login');
+  view.classList.remove('full');
+  window.scrollTo(0, 0);
+
+  const ctx = { alive: () => token === navToken, query, onLeave: f => cleanups.push(f) };
+  try { await fn(ctx, ...params); if (path !== '#/login') refreshBadge(); }
+  catch (e) {
+    console.error(e);
+    if (ctx.alive()) view.innerHTML = `${backBar('Fehler')}<div class="empty"><div class="art">⚠️</div><h2>Da ging was schief</h2><p>${esc(e.message)}</p><a class="btn primary" href="#/start">Zur Startseite</a></div>`;
+  }
+}
+
+// Globale Klicks (Like, Zurück)
+view.addEventListener('click', async e => {
+  const back = e.target.closest('[data-back]');
+  if (back) { e.preventDefault(); goBack(); return; }
+  const like = e.target.closest('[data-like]');
+  if (like) {
+    e.preventDefault();
+    like.disabled = true;
+    try {
+      const r = await store.toggleLike(like.dataset.like);
+      like.classList.toggle('on', r.liked);
+      like.querySelector('span').textContent = r.count || '';
+    } catch (err) { toast(err.message); }
+    like.disabled = false;
+  }
+});
+
+// ---------------------------------------------------------------------
+//  Menü
+// ---------------------------------------------------------------------
+function openMenu() {
+  const p = openSheet(`<h3>Menü</h3>
+    <a class="btn ghost block" href="#/profil">Profil bearbeiten</a>
+    <button class="btn ghost block" data-export>Meine Daten exportieren (JSON)</button>
+    <button class="btn ghost block" data-install>App auf den Homescreen</button>
+    ${store.mode === 'cloud' ? '<button class="btn danger block" data-logout>Abmelden</button>'
+      : `<button class="btn ghost block" data-seed>Beispieldaten laden</button>
+         <button class="btn danger block" data-wipe>Alle Demo-Daten löschen</button>`}
+    <p class="hint" style="text-align:center;margin-top:14px">${esc(CONFIG.APP_NAME)} · ${store.mode === 'cloud' ? 'Cloud-Modus' : 'Demo-Modus (nur dieses Gerät)'}</p>`);
+  p.addEventListener('click', async e => {
+    if (e.target.closest('a')) closeSheet();
+    if (e.target.closest('[data-export]')) {
+      const data = await store.exportAll();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      a.download = `wegspur-export-${today()}.json`; a.click();
+      closeSheet();
+    }
+    if (e.target.closest('[data-install]')) {
+      openSheet(`<h3>Als App installieren</h3>
+        <p class="hint"><b>iPhone (Safari):</b> Teilen-Symbol → „Zum Home-Bildschirm“.</p>
+        <p class="hint"><b>Android (Chrome):</b> Menü ⋮ → „App installieren“ bzw. „Zum Startbildschirm hinzufügen“.</p>
+        <button class="btn primary block" onclick="document.getElementById('sheet').hidden=true">Alles klar</button>`);
+    }
+    if (e.target.closest('[data-logout]')) { await tracker.stop(); await store.signOut(); closeSheet(); location.hash = '#/login'; }
+    if (e.target.closest('[data-seed]')) {
+      closeSheet(); toast('Beispieldaten werden erzeugt …');
+      await seedDemo(store); toast('Beispieldaten geladen'); location.hash = '#/start'; route();
+    }
+    if (e.target.closest('[data-wipe]')) {
+      if (await askConfirm('Wirklich alle Demo-Daten auf diesem Gerät löschen?')) {
+        await tracker.stop();
+        indexedDB.deleteDatabase('wegspur-demo');
+        localStorage.clear(); location.hash = '#/start'; location.reload();
+      }
+    }
+  });
+}
+
+// ---------------------------------------------------------------------
+//  Tracker-Steuerung
+// ---------------------------------------------------------------------
+async function toggleTracker(presetTripId) {
+  if (tracker.state) {
+    await tracker.stop();
+    toast('Tracker gestoppt – Route gespeichert');
+    route();
+    return;
+  }
+  const trips = (await store.listTrips({ ownerId: me.id }));
+  if (!trips.length) { toast('Lege zuerst eine Reise an'); location.hash = '#/reise/neu'; return; }
+  const p = openSheet(`<h3>GPS-Tracker starten</h3>
+    <div class="field"><label>Route aufzeichnen für</label>
+      <select class="input" id="trk-trip">${trips.map(t => `<option value="${t.id}" ${t.id === presetTripId ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}</select></div>
+    <label class="row" style="align-items:center;margin-bottom:12px"><span>Bildschirm wachhalten</span><input type="checkbox" id="trk-awake" style="flex:none;width:22px;height:22px"></label>
+    <p class="hint">Der Tracker zeichnet auf, solange ${esc(CONFIG.APP_NAME)} geöffnet ist. Web-Apps dürfen im Hintergrund kein GPS nutzen – lass die App also im Vordergrund (z. B. im Auto-Halter).</p>
+    <button class="btn primary block" data-go>Aufzeichnung starten</button>
+    <button class="btn ghost block" data-no>Abbrechen</button>`);
+  $('[data-no]', p).onclick = closeSheet;
+  $('[data-go]', p).onclick = async () => {
+    const sel = $('#trk-trip', p);
+    try { await geo.getPosition(); } catch (e) { toast(e.message); return; }
+    tracker.start(sel.value, sel.selectedOptions[0].textContent, $('#trk-awake', p).checked);
+    closeSheet(); toast('Tracker läuft'); route();
+  };
+}
+
+// ---------------------------------------------------------------------
+//  Ansicht: Login (nur Cloud-Modus)
+// ---------------------------------------------------------------------
+async function viewLogin(ctx) {
+  if (await store.session()) { location.replace('#/start'); return; }
+  view.innerHTML = `<div class="login">
+    <div class="logo">${LOGO}<span>Weg<b>spur</b></span></div>
+    <p>Reisetagebuch für Familie & Freunde.<br>Melde dich mit der E-Mail an, mit der du eingeladen wurdest.</p>
+    <div id="step1"><div class="field"><input class="input" id="email" type="email" inputmode="email" autocomplete="email" placeholder="deine@email.de"></div>
+      <button class="btn primary block" id="send">Code anfordern</button></div>
+    <div id="step2" hidden><div class="field"><input class="input" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="Code aus der E-Mail" style="text-align:center;font-size:24px;letter-spacing:6px"></div>
+      <button class="btn primary block" id="verify">Anmelden</button>
+      <button class="btn ghost block" id="again" style="margin-top:8px">Andere E-Mail</button></div>
+  </div>`;
+  const email = $('#email');
+  $('#send').onclick = async () => {
+    if (!email.value.includes('@')) return toast('Bitte E-Mail eingeben');
+    $('#send').disabled = true;
+    try { await store.sendCode(email.value.trim()); $('#step1').hidden = true; $('#step2').hidden = false; $('#code').focus(); toast('Code wurde gesendet'); }
+    catch (e) { toast(/not allowed|signups/i.test(e.message) ? 'Diese E-Mail ist nicht eingeladen' : e.message, 4000); }
+    $('#send').disabled = false;
+  };
+  $('#verify').onclick = async () => {
+    try { await store.verifyCode(email.value.trim(), $('#code').value.trim()); me = await store.me(); location.hash = '#/start'; }
+    catch (e) { toast('Code ungültig oder abgelaufen'); }
+  };
+  $('#again').onclick = () => { $('#step1').hidden = false; $('#step2').hidden = true; };
+}
+
+// ---------------------------------------------------------------------
+//  Ansicht: Start
+// ---------------------------------------------------------------------
+async function viewStart(ctx) {
+  spinner();
+  const [myTrips, feed] = await Promise.all([store.listTrips({ ownerId: me.id }), store.listFootprints({ limit: 40 })]);
+  if (!ctx.alive()) return;
+  const ts = tracker.state;
+  view.innerHTML = `
+    <div class="topbar"><div class="logo">${LOGO}<span>Weg<b>spur</b></span></div>
+      <div style="display:flex;gap:8px"><a class="iconbtn bell" href="#/benachrichtigungen" aria-label="Benachrichtigungen">${I.bell}<span class="badge" id="bell-badge" hidden></span></a>
+      <button class="iconbtn" data-menu>${I.menu}</button></div></div>
+    ${store.mode === 'demo' ? `<div class="banner">Demo-Modus: Alles bleibt nur auf diesem Gerät. Für Familie & Freunde trägst du deine Supabase-Daten in <code>config.js</code> ein.${myTrips.length ? '' : ' <a href="#" data-seed style="color:var(--accent);font-weight:700">Beispieldaten laden</a>'}</div>` : ''}
+    <div class="section-title">Aktuelle & meine Reisen</div>
+    <div class="hscroll">
+      <div class="hcard small">
+        <div class="icon">${I.compass}</div><div>Tracker</div>
+        ${ts ? `<div class="tracker-live" id="trk-info">${esc(ts.tripTitle)}<br>${ts.points || 0} Punkte</div>` : ''}
+        <button class="switch ${ts ? 'on' : ''}" data-tracker aria-label="Tracker"></button>
+      </div>
+      <a class="hcard" href="#/reise/neu"><div class="big">+</div><div>Neue Reise</div></a>
+      ${myTrips.map(tripCard).join('')}
+    </div>
+    <div class="section-title">Feed</div>
+    ${feed.length ? feed.map(f => fpCard(f)).join('')
+      : `<div class="empty"><div class="art">🧭</div><h2>Noch keine Footprints</h2><p>Hier erscheinen die Reise-Momente von dir und deinem Kreis.</p><a class="btn primary" href="#/footprint/neu">+ Footprint posten</a></div>`}`;
+  $('[data-menu]').onclick = openMenu;
+  $('[data-tracker]').onclick = () => toggleTracker();
+  $('[data-seed]')?.addEventListener('click', async e => { e.preventDefault(); toast('Beispieldaten werden erzeugt …'); await seedDemo(store); route(); });
+}
+
+// ---------------------------------------------------------------------
+//  Ansicht: Profil (Ich / anderes Mitglied)
+// ---------------------------------------------------------------------
+async function profileStats(trips, fps) {
+  const countries = [...new Set(fps.map(f => f.country_code).filter(Boolean))];
+  let km = 0;
+  for (const t of trips) {
+    const track = await store.getTrack(t.id);
+    const pts = track.length > 1 ? track
+      : fps.filter(f => f.trip_id === t.id && f.lat != null).sort((a, b) => a.taken_at.localeCompare(b.taken_at));
+    km += geo.pathKm(pts);
+  }
+  return { countries, km };
+}
+
+async function renderProfile(ctx, profile, isMe) {
+  spinner();
+  const [trips, fps] = await Promise.all([store.listTrips({ ownerId: profile.id }), store.listFootprints({ ownerId: profile.id })]);
+  const { countries, km } = await profileStats(trips, fps);
+  if (!ctx.alive()) return;
+  view.innerHTML = `
+    <div class="topbar">${isMe ? '<span></span>' : `<button class="iconbtn" data-back>${I.back}</button>`}${isMe ? `<button class="iconbtn" data-menu>${I.menu}</button>` : ''}</div>
+    <div class="profile-head">${avatar(profile, 'xl')}<div><h1>${esc(profile.display_name)}</h1><small>Mitglied seit ${fmtDate(profile.created_at)}</small>
+      ${profile.bio ? `<p style="margin:6px 0 0;color:#d8d6d0">${esc(profile.bio)}</p>` : ''}</div></div>
+    <a class="stats" href="${isMe ? '#/statistik' : `#/u/${profile.id}/statistik`}">
+      <div><b>${trips.length}</b><span>Reisen</span></div>
+      <div><b>${countries.length}</b><span>Länder</span></div>
+      <div><b>${fps.length}</b><span>Footprints</span></div>
+      <div><b>${Math.round(km).toLocaleString('de-DE')}</b><span>km</span></div>
+    </a>
+    ${isMe ? `<div class="row" style="margin-bottom:8px;align-items:center"><a class="btn primary" href="#/reise/neu">+ Neue Reise</a><a class="btn" href="#/statistik">Statistiken</a><a class="iconbtn" href="#/profil" aria-label="Profil bearbeiten" style="flex:none">✎</a></div>`
+      : `<a class="btn block" href="#/u/${profile.id}/statistik" style="margin-bottom:8px">Statistiken</a>`}
+    ${countries.length ? `<div class="section-title">Länder</div><div style="display:flex;flex-wrap:wrap;gap:8px">${countries.map(c => `<span class="chip">${geo.flag(c)} ${esc(geo.countryName(c))}</span>`).join('')}</div>` : ''}
+    <div class="section-title">Reisen</div>
+    ${trips.length ? `<div class="trip-grid">${trips.map(tripCard).join('')}</div>`
+      : isMe ? `<div class="empty"><div class="art">🗺️</div><h2>Steht eine Reise an?</h2><p>Das ist dein Reiseprofil. Es ist noch leer. Leg jetzt los.</p><a class="btn primary" href="#/reise/neu">+ Neue Reise</a></div>`
+      : `<div class="empty"><p>Noch keine sichtbaren Reisen.</p></div>`}`;
+  $('[data-menu]')?.addEventListener('click', openMenu);
+}
+
+async function viewMe(ctx) { me = await store.me(); await renderProfile(ctx, me, true); }
+async function viewUser(ctx, id) {
+  if (id === me.id) { location.replace('#/ich'); return; }
+  const p = await store.getProfile(id);
+  if (!p) throw new Error('Mitglied nicht gefunden');
+  await renderProfile(ctx, p, false);
+}
+
+async function viewProfileEdit(ctx) {
+  me = await store.me();
+  let avatarBlob = null;
+  view.innerHTML = `${backBar('Profil bearbeiten')}
+    <div style="display:flex;justify-content:center;margin-bottom:18px"><label style="cursor:pointer;text-align:center">
+      <span id="av">${avatar(me, 'xl')}</span><div class="hint">Foto ändern</div>
+      <input type="file" accept="image/*" id="avfile" hidden></label></div>
+    <div class="field"><label>Name</label><input class="input" id="name" value="${esc(me.display_name)}" maxlength="60"></div>
+    <div class="field"><label>Über mich</label><textarea class="input" id="bio" maxlength="300" style="min-height:80px">${esc(me.bio || '')}</textarea></div>
+    <button class="btn primary block" id="save">Speichern</button>`;
+  $('#avfile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    avatarBlob = await geo.compressImage(f, 512, 0.85);
+    $('#av').innerHTML = `<span class="avatar xl" style="background-image:url('${URL.createObjectURL(avatarBlob)}')"></span>`;
+  };
+  $('#save').onclick = async () => {
+    const name = $('#name').value.trim(); if (!name) return toast('Name fehlt');
+    $('#save').disabled = true;
+    try { me = await store.updateProfile({ display_name: name, bio: $('#bio').value.trim() }, avatarBlob); toast('Gespeichert'); location.hash = '#/ich'; }
+    catch (e) { toast(e.message); $('#save').disabled = false; }
+  };
+}
+
+// ---------------------------------------------------------------------
+//  Ansicht: Reise anlegen / bearbeiten
+// ---------------------------------------------------------------------
+async function viewTripEdit(ctx, id) {
+  const t = id ? await store.getTrip(id) : { title: '', description: '', start_date: today(), end_date: '', visibility: 'kreis' };
+  if (!t) throw new Error('Reise nicht gefunden');
+  if (id && t.owner_id !== me.id) throw new Error('Nur der Besitzer kann die Reise bearbeiten');
+  let vis = t.visibility;
+  view.innerHTML = `${backBar(id ? 'Reise bearbeiten' : 'Neue Reise')}
+    <div class="field"><label>Titel</label><input class="input" id="title" value="${esc(t.title)}" placeholder="z. B. Roadtrip Skandinavien" maxlength="80"></div>
+    <div class="field"><label>Beschreibung</label><textarea class="input" id="desc" placeholder="Worum geht's?" style="min-height:90px">${esc(t.description || '')}</textarea></div>
+    <div class="row"><div class="field"><label>Start</label><input class="input" type="date" id="start" value="${esc(t.start_date || '')}"></div>
+      <div class="field"><label>Ende (optional)</label><input class="input" type="date" id="end" value="${esc(t.end_date || '')}"></div></div>
+    <div class="field"><label>Wer darf die Reise sehen?</label>
+      <div class="seg" id="vis"><button data-v="kreis">👨‍👩‍👧 Mein Kreis</button><button data-v="privat">🔒 Nur ich</button></div>
+      <div class="hint">„Mein Kreis“ = alle eingeladenen Familienmitglieder und Freunde.</div></div>
+    <button class="btn primary block" id="save">${id ? 'Speichern' : 'Reise anlegen'}</button>
+    ${id ? '<button class="btn danger block" id="del" style="margin-top:12px">Reise löschen</button>' : ''}`;
+  const setVis = v => { vis = v; $$('#vis button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); };
+  setVis(vis);
+  $('#vis').onclick = e => { const b = e.target.closest('button'); if (b) setVis(b.dataset.v); };
+  $('#save').onclick = async () => {
+    const title = $('#title').value.trim(); if (!title) return toast('Bitte einen Titel eingeben');
+    const start = $('#start').value, end = $('#end').value;
+    if (start && end && end < start) return toast('Ende liegt vor dem Start');
+    $('#save').disabled = true;
+    try {
+      const saved = await store.saveTrip({ id, title, description: $('#desc').value.trim(), start_date: start, end_date: end, visibility: vis });
+      location.replace(`#/reise/${saved.id}`);
+    } catch (e) { toast(e.message); $('#save').disabled = false; }
+  };
+  $('#del')?.addEventListener('click', async () => {
+    if (!(await askConfirm('Reise mit allen Footprints, Fotos und der Route löschen?'))) return;
+    if (tracker.state?.tripId === id) await tracker.stop();
+    await store.deleteTrip(id); toast('Reise gelöscht'); location.replace('#/ich');
+  });
+}
+
+// ---------------------------------------------------------------------
+//  Ansicht: Reise-Detail
+// ---------------------------------------------------------------------
+async function viewTrip(ctx, id) {
+  spinner();
+  const t = await store.getTrip(id);
+  if (!t) throw new Error('Reise nicht gefunden oder nicht sichtbar');
+  const [fps, track] = await Promise.all([store.listFootprints({ tripId: id }), store.getTrack(id)]);
+  if (!ctx.alive()) return;
+  const asc = [...fps].sort((a, b) => a.taken_at.localeCompare(b.taken_at));
+  const geoFps = asc.filter(f => f.lat != null);
+  const countries = [...new Set(fps.map(f => f.country_code).filter(Boolean))];
+  const km = geo.pathKm(track.length > 1 ? track : geoFps);
+  const first = t.start_date || asc[0]?.taken_at?.slice(0, 10);
+  const last = t.end_date || (asc.length ? asc[asc.length - 1].taken_at.slice(0, 10) : first);
+  const days = first ? Math.max(1, Math.round((Date.parse(last) - Date.parse(first)) / 86400000) + 1) : 0;
+  const isOwner = t.owner_id === me.id;
+  const live = tracker.state?.tripId === id;
+
+  view.innerHTML = `
+    <div class="cover" style="${bgStyle(t.cover_url, t.id)}"><div class="bar"><button class="iconbtn" data-back>${I.back}</button>
+      ${isOwner ? `<button class="iconbtn" data-more>${I.dots}</button>` : ''}</div></div>
+    <h1 class="trip-title">${esc(t.title)}</h1>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px">
+      <a class="chip" href="#/u/${t.owner_id}">${avatar(t.owner, 'xs')} ${esc(t.owner?.display_name)}</a>
+      ${t.start_date || t.end_date ? `<span class="chip">📅 ${esc(fmtRange(t.start_date, t.end_date))}</span>` : ''}
+      <span class="chip">${t.visibility === 'privat' ? '🔒 Privat' : '👨‍👩‍👧 Kreis'}</span>
+      ${live ? `<span class="chip live">● Tracker aktiv · ${tracker.state.points || 0} Punkte</span>` : ''}
+    </div>
+    ${t.description ? `<p style="color:#d8d6d0;line-height:1.5;white-space:pre-line">${esc(t.description)}</p>` : ''}
+    <div class="stats" style="margin-top:14px">
+      <div><b>${fps.length}</b><span>Footprints</span></div><div><b>${countries.length}</b><span>Länder</span></div>
+      <div><b>${Math.round(km).toLocaleString('de-DE')}</b><span>km</span></div><div><b>${days}</b><span>Tage</span></div>
+    </div>
+    ${isOwner ? `<div class="row"><a class="btn primary" href="#/footprint/neu?reise=${id}">+ Footprint</a>
+      <button class="btn ${live ? 'danger' : ''}" data-track>${live ? 'Tracker stoppen' : 'Route tracken'}</button></div>` : ''}
+    ${geoFps.length || track.length ? '<div class="tripmap" id="tripmap"></div>' : ''}
+    <div class="section-title">Verlauf</div>
+    ${asc.length ? `<div class="timeline">${asc.map(f => `<div class="tl">${fpCard(f, { showAuthor: false })}</div>`).join('')}</div>`
+      : `<div class="empty"><p>Noch keine Footprints auf dieser Reise.</p>${isOwner ? `<a class="btn primary" href="#/footprint/neu?reise=${id}">Ersten Footprint posten</a>` : ''}</div>`}`;
+
+  $('[data-track]')?.addEventListener('click', async () => { await toggleTracker(id); });
+  $('[data-more]')?.addEventListener('click', () => {
+    const p = openSheet(`<h3>${esc(t.title)}</h3>
+      <a class="btn ghost block" href="#/reise/${id}/bearbeiten">Reise bearbeiten</a>
+      <button class="btn ghost block" data-share>Link teilen</button>
+      <button class="btn danger block" data-del>Reise löschen</button>`);
+    $('a', p).onclick = closeSheet;
+    $('[data-share]', p).onclick = async () => {
+      closeSheet();
+      const url = location.href;
+      if (navigator.share) navigator.share({ title: t.title, url }).catch(() => {});
+      else { await navigator.clipboard?.writeText(url); toast('Link kopiert (nur für Mitglieder sichtbar)'); }
+    };
+    $('[data-del]', p).onclick = async () => {
+      if (!(await askConfirm('Reise mit allen Footprints, Fotos und der Route löschen?'))) return;
+      if (tracker.state?.tripId === id) await tracker.stop();
+      await store.deleteTrip(id); toast('Reise gelöscht'); location.replace('#/ich');
+    };
+  });
+
+  const el = $('#tripmap');
+  if (el) {
+    const map = baseMap(el, { layers: false });
+    ctx.onLeave(() => map.remove());
+    const bounds = [];
+    if (track.length > 1) {
+      const line = track.map(p => [p.lat, p.lng]);
+      L.polyline(line, { color: '#4fc3b0', weight: 4, opacity: .9 }).addTo(map);
+      bounds.push(...line);
+    } else if (geoFps.length > 1) {
+      L.polyline(geoFps.map(f => [f.lat, f.lng]), { color: '#ffb547', weight: 3, dashArray: '2 8', lineCap: 'round' }).addTo(map);
+    }
+    geoFps.forEach(f => {
+      L.marker([f.lat, f.lng], { icon: photoPin(f, 'sm') }).addTo(map).on('click', () => { location.hash = `#/footprint/${f.id}`; });
+      bounds.push([f.lat, f.lng]);
+    });
+    if (bounds.length === 1) map.setView(bounds[0], 11);
+    else map.fitBounds(bounds, { padding: [30, 30], maxZoom: 13 });
+  }
+}
+
+// ---------------------------------------------------------------------
+//  Ansicht: Footprint-Detail
+// ---------------------------------------------------------------------
+async function viewFp(ctx, id) {
+  spinner();
+  const f = await store.getFootprint(id);
+  if (!f) throw new Error('Footprint nicht gefunden');
+  if (!ctx.alive()) return;
+  const isOwner = f.owner_id === me.id;
+  const bar = `<div class="bar"><button class="iconbtn" data-back>${I.back}</button>${isOwner ? `<button class="iconbtn" data-more>${I.dots}</button>` : ''}</div>`;
+  view.innerHTML = `
+    ${f.photos.length ? `<div class="gallery-wrap">${bar}<div class="gallery" id="gal">${f.photos.map(p => `<img src="${p.url}" alt="" loading="lazy">`).join('')}</div>
+      ${f.photos.length > 1 ? `<span class="gcount" id="gcount">1 / ${f.photos.length}</span>` : ''}</div>`
+      : backBar('', isOwner ? `<button class="iconbtn" data-more>${I.dots}</button>` : '')}
+    <a class="fp-head" style="padding:14px 0 6px" href="#/u/${f.owner_id}">${avatar(f.author)}<div class="who"><b>${esc(f.author?.display_name)}</b><small>${fmtDateTime(f.taken_at)}</small></div></a>
+    <h1 style="font-size:26px;margin:6px 0">${esc(f.title)}</h1>
+    <div class="meta" style="margin-bottom:10px"><span>${placeLine(f)}</span><a href="#/reise/${f.trip_id}" style="color:var(--accent)">🧳 ${esc(f.trip_title)}</a></div>
+    ${f.body ? `<p style="line-height:1.55;white-space:pre-line;color:#e4e2dc">${esc(f.body)}</p>` : ''}
+    <div class="fp-actions" style="padding:6px 0 10px">${likeBtn(f)}${commentLink(f)}</div>
+    ${f.lat != null ? '<div class="minimap" id="fpmap"></div>' : ''}
+    <div class="section-title" id="kommentare">Kommentare <small id="ccount"></small></div>
+    <div id="comments"><div class="spinner" style="margin:10px auto"></div></div>
+    <form class="comment-form" id="cform">
+      ${avatar(me)}
+      <textarea class="input" id="ctext" rows="1" maxlength="2000" placeholder="Kommentar schreiben …" enterkeyhint="send"></textarea>
+      <button class="iconbtn" type="submit" aria-label="Senden" style="background:var(--accent);color:var(--accent-ink)">${I.send}</button>
+    </form>`;
+  setupComments(ctx, f);
+
+  const gal = $('#gal');
+  if (gal && $('#gcount')) gal.addEventListener('scroll', () => { $('#gcount').textContent = `${Math.round(gal.scrollLeft / gal.clientWidth) + 1} / ${f.photos.length}`; }, { passive: true });
+
+  $('[data-more]')?.addEventListener('click', () => {
+    const p = openSheet(`<h3>Footprint</h3>
+      <a class="btn ghost block" href="#/footprint/${id}/bearbeiten">Bearbeiten</a>
+      <button class="btn danger block" data-del>Löschen</button>`);
+    $('a', p).onclick = closeSheet;
+    $('[data-del]', p).onclick = async () => {
+      if (!(await askConfirm('Footprint mit allen Fotos löschen?'))) return;
+      await store.deleteFootprint(id); toast('Gelöscht'); location.replace(`#/reise/${f.trip_id}`);
+    };
+  });
+
+  if (f.lat != null) {
+    const map = baseMap($('#fpmap'), { layers: false, dragging: !L.Browser.mobile, scrollWheelZoom: false });
+    ctx.onLeave(() => map.remove());
+    map.setView([f.lat, f.lng], 11);
+    L.marker([f.lat, f.lng], { icon: photoPin(f, 'sm') }).addTo(map);
+  }
+}
+
+// ---------------------------------------------------------------------
+//  Statistiken
+// ---------------------------------------------------------------------
+const CONTINENTS = { EU: 'Europa', AS: 'Asien', AF: 'Afrika', NA: 'Nordamerika', SA: 'Südamerika', OC: 'Ozeanien', AN: 'Antarktis' };
+
+function tripDays(t, fps) {
+  const own = fps.filter(f => f.trip_id === t.id).map(f => f.taken_at.slice(0, 10)).sort();
+  const a = t.start_date || own[0];
+  if (!a) return 0;
+  let b = t.end_date || own[own.length - 1] || a;
+  if (!t.end_date && t.start_date && t.start_date <= today() && own.length && own[own.length - 1] < today()) b = own[own.length - 1];
+  return Math.max(1, Math.round((Date.parse(b) - Date.parse(a)) / 86400000) + 1);
+}
+
+function worldMapSvg(TOPO, COUNTRIES, visitedCc, points) {
+  const W = 960, H = 500;
+  const proj = d3.geoNaturalEarth1().fitExtent([[4, 4], [W - 4, H - 4]], { type: 'Sphere' });
+  const path = d3.geoPath(proj);
+  const visitedNum = new Set([...visitedCc].map(cc => COUNTRIES[cc]?.[0]).filter(Boolean));
+  const feats = topojson.feature(TOPO, TOPO.objects.countries).features;
+  const drawn = new Set();
+  const shapes = feats.map(f => {
+    const v = visitedNum.has(f.id);
+    if (v) drawn.add(f.id);
+    return `<path d="${path(f)}" class="c${v ? ' v' : ''}"><title>${esc(f.properties.name)}</title></path>`;
+  }).join('');
+  // Kleine Länder ohne Umriss in 1:110m als Punkt
+  const small = [...visitedCc].filter(cc => COUNTRIES[cc] && !drawn.has(COUNTRIES[cc][0])).map(cc => {
+    const [x, y] = proj([COUNTRIES[cc][4], COUNTRIES[cc][3]]);
+    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" class="v"><title>${esc(geo.countryName(cc))}</title></circle>`;
+  }).join('');
+  const dots = points.map(p => { const xy = proj([p.lng, p.lat]); return xy ? `<circle cx="${xy[0].toFixed(1)}" cy="${xy[1].toFixed(1)}" r="2.6" class="fp"/>` : ''; }).join('');
+  return `<svg class="worldmap" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weltkarte der besuchten Länder">
+    <path d="${path({ type: 'Sphere' })}" class="sphere"/><path d="${path(d3.geoGraticule10())}" class="grat"/>
+    ${shapes}${small}${dots}</svg>`;
+}
+
+async function viewStats(ctx, userId) {
+  spinner();
+  const profile = userId ? await store.getProfile(userId) : me;
+  if (!profile) throw new Error('Mitglied nicht gefunden');
+  const isMe = profile.id === me.id;
+  const [{ TOPO, COUNTRIES }, trips, fps] = await Promise.all([
+    import('./world-data.js'), store.listTrips({ ownerId: profile.id }), store.listFootprints({ ownerId: profile.id }),
+  ]);
+  const tracks = {};
+  for (const t of trips) tracks[t.id] = await store.getTrack(t.id);
+  if (!ctx.alive()) return;
+
+  // --- Kennzahlen ---
+  const geoFps = fps.filter(f => f.lat != null);
+  const ccs = [...new Set(fps.map(f => f.country_code).filter(cc => cc && COUNTRIES[cc]))];
+  const unVisited = ccs.filter(cc => COUNTRIES[cc][2]).length;
+  const pct = unVisited / 193 * 100;
+  const kmByYear = {}, fpByYear = {}, tripsByYear = {};
+  let km = 0;
+  for (const t of trips) {
+    const tr = tracks[t.id];
+    const pts = tr.length > 1 ? tr.map(p => ({ ...p, at: p.recorded_at }))
+      : geoFps.filter(f => f.trip_id === t.id).sort((a, b) => a.taken_at.localeCompare(b.taken_at)).map(f => ({ lat: f.lat, lng: f.lng, at: f.taken_at }));
+    for (let i = 1; i < pts.length; i++) {
+      const d = geo.distanceM(pts[i - 1], pts[i]) / 1000;
+      km += d;
+      const y = pts[i].at.slice(0, 4);
+      kmByYear[y] = (kmByYear[y] || 0) + d;
+    }
+    const ty = (t.start_date || t.created_at).slice(0, 4);
+    tripsByYear[ty] = (tripsByYear[ty] || 0) + 1;
+  }
+  fps.forEach(f => { const y = f.taken_at.slice(0, 4); fpByYear[y] = (fpByYear[y] || 0) + 1; });
+  const days = trips.reduce((s, t) => s + tripDays(t, fps), 0);
+  const photos = fps.reduce((s, f) => s + (f.photos?.length || 0), 0);
+  const likes = fps.reduce((s, f) => s + (f.like_count || 0), 0);
+  const places = new Set(fps.map(f => (f.place_name || '').trim().toLowerCase()).filter(Boolean)).size;
+  const earth = km / 40075;
+  const nf = n => Math.round(n).toLocaleString('de-DE');
+
+  // --- Kontinente ---
+  const contTotal = {}, contVisited = {};
+  Object.values(COUNTRIES).forEach(c => { if (c[2]) contTotal[c[1]] = (contTotal[c[1]] || 0) + 1; });
+  ccs.forEach(cc => { const k = COUNTRIES[cc][1]; contVisited[k] = (contVisited[k] || 0) + 1; });
+  const contRows = Object.entries(CONTINENTS).filter(([k]) => k !== 'AN' || contVisited.AN).map(([k, name]) => {
+    const v = contVisited[k] || 0, tot = contTotal[k] || 1;
+    return `<div class="bar-row ${v ? '' : 'off'}"><span>${name}</span><div class="bar"><i style="width:${Math.min(100, v / tot * 100)}%"></i></div><b>${v}<small> / ${k === 'AN' ? '–' : tot}</small></b></div>`;
+  }).join('');
+
+  // --- Jahre ---
+  const years = [...new Set([...Object.keys(fpByYear), ...Object.keys(kmByYear), ...Object.keys(tripsByYear)])].sort().reverse();
+  const maxKm = Math.max(1, ...Object.values(kmByYear));
+  const yearRows = years.map(y => `<div class="year">
+    <div class="yh"><b>${y}</b><span>${tripsByYear[y] || 0} Reisen · ${fpByYear[y] || 0} Footprints</span></div>
+    <div class="bar"><i style="width:${(kmByYear[y] || 0) / maxKm * 100}%"></i></div><small>${nf(kmByYear[y] || 0)} km</small></div>`).join('');
+
+  // --- Extrempunkte ---
+  const ext = geoFps.length ? [
+    ['Nördlichster', geoFps.reduce((a, b) => b.lat > a.lat ? b : a), '⬆️'],
+    ['Südlichster', geoFps.reduce((a, b) => b.lat < a.lat ? b : a), '⬇️'],
+    ['Westlichster', geoFps.reduce((a, b) => b.lng < a.lng ? b : a), '⬅️'],
+    ['Östlichster', geoFps.reduce((a, b) => b.lng > a.lng ? b : a), '➡️'],
+  ] : [];
+
+  // --- Länderliste ---
+  const byCc = {};
+  fps.forEach(f => {
+    if (!f.country_code) return;
+    const e = byCc[f.country_code] ||= { n: 0, first: f.taken_at, trips: new Set() };
+    e.n++; e.trips.add(f.trip_id);
+    if (f.taken_at < e.first) e.first = f.taken_at;
+  });
+  const countryRows = Object.entries(byCc).sort((a, b) => a[1].first.localeCompare(b[1].first)).map(([cc, e]) => `
+    <div class="list-item"><span class="thumb" style="font-size:30px">${geo.flag(cc)}</span>
+      <span class="txt"><b>${esc(geo.countryName(cc))}</b><small>${e.n} Footprint${e.n === 1 ? '' : 's'} · ${e.trips.size} Reise${e.trips.size === 1 ? '' : 'n'} · seit ${fmtDate(e.first)}</small></span></div>`).join('');
+
+  view.innerHTML = `${backBar(isMe ? 'Meine Statistiken' : `Statistiken · ${profile.display_name}`)}
+    <div class="stat-hero">
+      ${worldMapSvg(TOPO, COUNTRIES, new Set(ccs), geoFps)}
+      <div class="hero-nums"><div><b>${ccs.length}</b><span>Länder</span></div><div><b>${pct.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %</b><span>der Welt</span></div><div><b>${Object.keys(contVisited).length}</b><span>Kontinente</span></div></div>
+    </div>
+    ${!fps.length ? `<div class="empty" style="margin-top:16px"><p>${isMe ? 'Sobald du Footprints postest, füllt sich hier deine Weltkarte.' : 'Noch keine sichtbaren Footprints.'}</p>${isMe ? '<a class="btn primary" href="#/footprint/neu">+ Footprint posten</a>' : ''}</div>` : ''}
+    <div class="kpis">
+      <div><b>${nf(km)}</b><span>Kilometer</span></div>
+      <div><b>${earth >= 0.1 ? earth.toLocaleString('de-DE', { maximumFractionDigits: 1 }) + '×' : '–'}</b><span>um die Erde</span></div>
+      <div><b>${days}</b><span>Reisetage</span></div>
+      <div><b>${trips.length}</b><span>Reisen</span></div>
+      <div><b>${fps.length}</b><span>Footprints</span></div>
+      <div><b>${photos}</b><span>Fotos</span></div>
+      <div><b>${places}</b><span>Orte</span></div>
+      <div><b>${likes}</b><span>Likes erhalten</span></div>
+    </div>
+    <div class="section-title">Kontinente</div><div class="card-pad">${contRows}</div>
+    ${years.length ? `<div class="section-title">Jahr für Jahr</div><div class="card-pad">${yearRows}</div>` : ''}
+    ${ext.length ? `<div class="section-title">Extreme</div><div class="ext">${ext.map(([l, f, ic]) => `<a href="#/footprint/${f.id}"><span>${ic} ${l}</span><b>${esc(f.place_name || f.title)} ${geo.flag(f.country_code)}</b><small>${l === 'Nördlichster' || l === 'Südlichster' ? `${Math.abs(f.lat).toFixed(2)}° ${f.lat >= 0 ? 'N' : 'S'}` : `${Math.abs(f.lng).toFixed(2)}° ${f.lng >= 0 ? 'O' : 'W'}`}</small></a>`).join('')}</div>` : ''}
+    ${countryRows ? `<div class="section-title">Länder <small>${ccs.length}</small></div>${countryRows}` : ''}`;
+}
+
+// ---------------------------------------------------------------------
+//  Kommentare
+// ---------------------------------------------------------------------
+function commentHtml(c, fp) {
+  const canDelete = c.user_id === me.id || fp.owner_id === me.id;
+  return `<div class="comment" data-cid="${c.id}">
+    <a href="#/u/${c.user_id}">${avatar(c.author)}</a>
+    <div class="cbody"><div><a href="#/u/${c.user_id}"><b>${esc(c.author?.display_name)}</b></a> <small>${ago(c.created_at)}</small></div>
+      <p>${esc(c.body)}</p></div>
+    ${canDelete ? `<button class="cdel" data-cdel="${c.id}" aria-label="Kommentar löschen">✕</button>` : ''}
+  </div>`;
+}
+
+async function setupComments(ctx, fp) {
+  const box = $('#comments'), form = $('#cform'), ta = $('#ctext');
+  let list = [];
+  const paint = () => {
+    $('#ccount').textContent = list.length ? String(list.length) : '';
+    const cnt = $(`.fp-actions a[href^="#/footprint/${fp.id}"] span`); if (cnt) cnt.textContent = list.length || '';
+    box.innerHTML = list.length ? list.map(c => commentHtml(c, fp)).join('')
+      : '<p class="hint" style="margin:0 0 10px">Noch keine Kommentare. Schreib den ersten!</p>';
+  };
+  try { list = await store.listComments(fp.id); } catch (e) { box.innerHTML = `<p class="hint">${esc(e.message)}</p>`; return; }
+  if (!ctx.alive()) return;
+  paint();
+  if (ctx.query.get('kommentare')) $('#kommentare').scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; });
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !L.Browser.mobile) { e.preventDefault(); form.requestSubmit(); } });
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const body = ta.value.trim(); if (!body) return;
+    const btn = $('button', form); btn.disabled = true;
+    try {
+      list.push(await store.addComment(fp.id, body));
+      ta.value = ''; ta.style.height = 'auto'; paint();
+      box.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (err) { toast(err.message); }
+    btn.disabled = false;
+  };
+  box.onclick = async e => {
+    const b = e.target.closest('[data-cdel]'); if (!b) return;
+    if (!(await askConfirm('Kommentar löschen?'))) return;
+    try { await store.deleteComment(b.dataset.cdel); list = list.filter(c => c.id !== b.dataset.cdel); paint(); }
+    catch (err) { toast(err.message); }
+  };
+}
+
+// ---------------------------------------------------------------------
+//  Benachrichtigungen
+// ---------------------------------------------------------------------
+async function refreshBadge() {
+  try {
+    const n = await store.unreadCount();
+    const b = document.getElementById('bell-badge');
+    if (b) { b.hidden = !n; b.textContent = n > 9 ? '9+' : String(n); }
+    $('#tabs .dot').hidden = !n;
+    if (navigator.setAppBadge) n ? navigator.setAppBadge(n).catch(() => {}) : navigator.clearAppBadge?.().catch(() => {});
+  } catch { /* offline o. ä. – beim nächsten Mal */ }
+}
+
+function notifText(n) {
+  const who = `<b>${esc(n.actor?.display_name || 'Jemand')}</b>`;
+  const t = n.footprint ? `„${esc(n.footprint.title)}“` : 'einen Footprint';
+  const quote = n.comment_body ? `<span class="nq">„${esc(n.comment_body.length > 90 ? n.comment_body.slice(0, 90) + '…' : n.comment_body)}“</span>` : '';
+  switch (n.type) {
+    case 'like': return `${who} gefällt dein Footprint ${t}`;
+    case 'comment': return `${who} hat deinen Footprint ${t} kommentiert ${quote}`;
+    case 'comment_reply': return `${who} hat ebenfalls ${t} kommentiert ${quote}`;
+    case 'footprint': return `${who} hat einen neuen Footprint gepostet: ${t}`;
+    default: return who;
+  }
+}
+const notifIcon = { like: '❤️', comment: '💬', comment_reply: '💬', footprint: '📍' };
+
+function notifItem(n) {
+  const href = !n.footprint ? '#/benachrichtigungen'
+    : `#/footprint/${n.footprint.id}${n.type.startsWith('comment') ? '?kommentare=1' : ''}`;
+  return `<a class="notif ${n.read_at ? '' : 'unread'}" href="${href}">
+    <span class="nav-av">${avatar(n.actor)}<i>${notifIcon[n.type] || '•'}</i></span>
+    <span class="ntxt">${notifText(n)}<small>${ago(n.created_at)}${n.footprint ? '' : ' · nicht mehr sichtbar'}</small></span>
+    ${n.footprint?.photo_url ? `<span class="thumb" style="background-image:url('${n.footprint.photo_url}')"></span>` : ''}
+  </a>`;
+}
+
+async function viewNotifications(ctx) {
+  spinner();
+  const list = await store.listNotifications(60);
+  if (!ctx.alive()) return;
+  const fresh = list.filter(n => !n.read_at), old = list.filter(n => n.read_at);
+  view.innerHTML = `${backBar('Benachrichtigungen', list.length ? '<button class="btn ghost" id="readall" style="min-height:38px;padding:8px 14px;font-size:14px">Alle gelesen</button>' : '')}
+    ${!list.length ? `<div class="empty"><div class="art">🔔</div><h2>Alles ruhig</h2><p>Hier siehst du, wenn jemand aus deinem Kreis deine Footprints mag, kommentiert oder etwas Neues postet.</p></div>` : ''}
+    ${fresh.length ? `<div class="section-title" style="margin-top:4px">Neu</div>${fresh.map(notifItem).join('')}` : ''}
+    ${old.length ? `<div class="section-title">Früher</div>${old.map(notifItem).join('')}` : ''}`;
+  const markRead = async () => { try { await store.markAllRead(); } catch {} refreshBadge(); };
+  $('#readall')?.addEventListener('click', async () => { await markRead(); $$('.notif.unread').forEach(el => el.classList.remove('unread')); });
+  // Beim Verlassen gilt alles als gelesen (Hervorhebung bleibt, solange man hinschaut)
+  if (fresh.length) ctx.onLeave(markRead);
+}
+
+// ---------------------------------------------------------------------
+//  Ansicht: Footprint posten / bearbeiten
+// ---------------------------------------------------------------------
+async function viewFpEdit(ctx, id) {
+  const trips = await store.listTrips({ ownerId: me.id });
+  if (!ctx.alive()) return;
+
+  if (!id && !trips.length) {
+    view.innerHTML = `${backBar('')}
+      <div style="text-align:center;margin-top:30px">
+        <h1 style="font-size:34px;margin-bottom:10px">Doch zuvor …</h1>
+        <p style="color:var(--muted);font-size:17px;line-height:1.45;margin:0 0 30px">Bevor du Footprints posten kannst, lege deine erste Reise an.</p>
+        <div style="font-size:90px;margin-bottom:30px">🧳</div>
+        <a class="btn primary block" href="#/reise/neu" style="font-size:18px">+ Neue Reise</a>
+      </div>`;
+    return;
+  }
+
+  const existing = id ? await store.getFootprint(id) : null;
+  if (id && !existing) throw new Error('Footprint nicht gefunden');
+  if (existing && existing.owner_id !== me.id) throw new Error('Nur der Autor kann bearbeiten');
+
+  const presetTrip = existing?.trip_id || ctx.query.get('reise') || tracker.state?.tripId || trips[0].id;
+  const st = {
+    lat: existing?.lat ?? null, lng: existing?.lng ?? null,
+    place_name: existing?.place_name || '', country_code: existing?.country_code || null,
+    taken_at: existing?.taken_at || new Date().toISOString(),
+    keep: existing ? [...existing.photos] : [], removed: [], added: [], // added: {blob,url}
+    locFromPhoto: false, dateTouched: !!existing,
+  };
+
+  view.innerHTML = `${backBar(id ? 'Footprint bearbeiten' : 'Neuer Footprint')}
+    <div class="field"><label>Reise</label><select class="input" id="trip">${trips.map(t => `<option value="${t.id}" ${t.id === presetTrip ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}</select></div>
+    <div class="field"><label>Fotos</label><div class="photo-grid" id="photos"></div>
+      <div class="hint">Ort und Aufnahmezeit werden – wenn vorhanden – automatisch aus dem ersten Foto übernommen.</div></div>
+    <div class="field"><label>Titel</label><input class="input" id="title" maxlength="100" placeholder="Was erlebst du gerade?" value="${esc(existing?.title || '')}"></div>
+    <div class="field"><label>Text</label><textarea class="input" id="body" placeholder="Erzähl davon …">${esc(existing?.body || '')}</textarea></div>
+    <div class="field"><label>Datum & Uhrzeit</label><input class="input" type="datetime-local" id="when" value="${toLocalInput(st.taken_at)}"></div>
+    <div class="field"><label>Ort – tippe auf die Karte, um ihn zu setzen</label>
+      <div class="minimap" id="pick"></div>
+      <div class="loc-row"><button class="btn" id="here">${I.locate.replace('<svg', '<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"')} Mein Standort</button><button class="btn" id="clearloc">Kein Ort</button></div>
+      <div class="searchbox" style="margin-top:8px"><input id="q" placeholder="Ort suchen …" enterkeyhint="search"><button class="btn" id="qgo" style="min-height:38px;padding:8px 14px">Suchen</button></div>
+      <div class="results" id="results"></div>
+      <div class="row" style="margin-top:8px"><input class="input" id="place" placeholder="Ortsname" value="${esc(st.place_name)}"><span class="chip" id="cc" style="flex:none;align-self:center">${geo.flag(st.country_code) || '–'}</span></div>
+    </div>
+    <button class="btn primary block" id="save" style="margin-top:8px">${id ? 'Speichern' : 'Footprint posten'}</button>`;
+
+  // ---- Fotos ----
+  function renderPhotos() {
+    $('#photos').innerHTML = [
+      ...st.keep.map(p => `<div class="ph" style="background-image:url('${p.url}')"><button data-rm-keep="${p.id}" aria-label="Entfernen">✕</button></div>`),
+      ...st.added.map((p, i) => `<div class="ph" style="background-image:url('${p.url}')"><button data-rm-add="${i}" aria-label="Entfernen">✕</button></div>`),
+      `<label class="add">+<input type="file" accept="image/*" multiple hidden id="file"></label>`,
+    ].join('');
+    $('#file').onchange = onFiles;
+  }
+  $('#photos').onclick = e => {
+    const k = e.target.closest('[data-rm-keep]'), a = e.target.closest('[data-rm-add]');
+    if (k) { st.removed.push(k.dataset.rmKeep); st.keep = st.keep.filter(p => p.id !== k.dataset.rmKeep); renderPhotos(); }
+    if (a) { st.added.splice(+a.dataset.rmAdd, 1); renderPhotos(); }
+  };
+  async function onFiles(e) {
+    const files = [...e.target.files];
+    if (!files.length) return;
+    toast('Fotos werden vorbereitet …');
+    const firstEver = !st.keep.length && !st.added.length;
+    for (const [i, f] of files.entries()) {
+      if (i === 0 && firstEver) {
+        const ex = await geo.readExif(f);
+        if (ex.lat != null) { setLoc(ex.lat, ex.lng, true); st.locFromPhoto = true; toast('Ort aus Foto übernommen'); }
+        if (ex.date && !st.dateTouched) { st.taken_at = ex.date.toISOString(); $('#when').value = toLocalInput(ex.date); }
+      }
+      const blob = await geo.compressImage(f);
+      st.added.push({ blob, url: URL.createObjectURL(blob) });
+    }
+    renderPhotos();
+  }
+  renderPhotos();
+  $('#when').onchange = () => { st.dateTouched = true; };
+
+  // ---- Ort ----
+  const map = baseMap($('#pick'), { layers: false });
+  ctx.onLeave(() => map.remove());
+  let marker = null;
+  map.setView(st.lat != null ? [st.lat, st.lng] : [51.16, 10.45], st.lat != null ? 12 : 5);
+
+  async function setLoc(lat, lng, fly = true, known = null) {
+    st.lat = lat; st.lng = lng;
+    if (!marker) marker = L.marker([lat, lng], { draggable: true }).addTo(map).on('dragend', ev => { const p = ev.target.getLatLng(); setLoc(p.lat, p.lng, false); });
+    else marker.setLatLng([lat, lng]);
+    if (fly) map.setView([lat, lng], Math.max(map.getZoom(), 12));
+    const g = known || await geo.reverseGeocode(lat, lng);
+    if (!ctx.alive()) return;
+    if (g.place_name) $('#place').value = g.place_name;
+    st.country_code = g.country_code;
+    $('#cc').textContent = geo.flag(g.country_code) || '–';
+  }
+  if (st.lat != null) { marker = L.marker([st.lat, st.lng], { draggable: true }).addTo(map).on('dragend', ev => { const p = ev.target.getLatLng(); setLoc(p.lat, p.lng, false); }); }
+  map.on('click', ev => setLoc(ev.latlng.lat, ev.latlng.lng, false));
+
+  $('#here').onclick = async () => {
+    try { const p = await geo.getPosition(); setLoc(p.lat, p.lng); } catch (e) { toast(e.message); }
+  };
+  $('#clearloc').onclick = () => {
+    st.lat = st.lng = null; st.country_code = null; $('#place').value = ''; $('#cc').textContent = '–';
+    if (marker) { marker.remove(); marker = null; }
+  };
+  const doSearch = async () => {
+    const q = $('#q').value.trim(); if (!q) return;
+    let res = [], offline = false;
+    try { res = await geo.searchPlace(q); } catch { offline = true; }
+    $('#results').innerHTML = res.length ? res.map((r, i) => `<button data-i="${i}">${esc(r.label)}</button>`).join('')
+      : `<button disabled>${offline ? 'Ortssuche gerade nicht erreichbar – tippe den Ort auf der Karte an' : 'Nichts gefunden'}</button>`;
+    $('#results').onclick = e => {
+      const b = e.target.closest('[data-i]'); if (!b) return;
+      const r = res[+b.dataset.i];
+      setLoc(r.lat, r.lng, true, { place_name: r.place_name, country_code: r.country_code });
+      $('#results').innerHTML = '';
+    };
+  };
+  $('#qgo').onclick = doSearch;
+  $('#q').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } };
+
+  // Neuer Footprint: aktuellen Standort als Vorschlag (wird von Foto-GPS überschrieben)
+  if (!existing) geo.getPosition(8000).then(p => { if (ctx.alive() && st.lat == null && !st.locFromPhoto) setLoc(p.lat, p.lng); }).catch(() => {});
+
+  // ---- Speichern ----
+  $('#save').onclick = async () => {
+    const title = $('#title').value.trim();
+    if (!title) return toast('Bitte einen Titel eingeben');
+    $('#save').disabled = true; $('#save').textContent = 'Wird gespeichert …';
+    try {
+      const saved = await store.saveFootprint({
+        id, trip_id: $('#trip').value, title, body: $('#body').value.trim(),
+        lat: st.lat, lng: st.lng, place_name: $('#place').value.trim(), country_code: st.country_code,
+        taken_at: fromLocalInput($('#when').value),
+      }, { newPhotos: st.added.map(a => a.blob), removePhotoIds: st.removed });
+      toast(id ? 'Gespeichert' : 'Footprint gepostet');
+      location.replace(`#/footprint/${saved.id}`);
+    } catch (e) { toast(e.message, 4000); $('#save').disabled = false; $('#save').textContent = 'Erneut versuchen'; }
+  };
+}
+
+// ---------------------------------------------------------------------
+//  Ansicht: Karte (Erkunden)
+// ---------------------------------------------------------------------
+async function viewMap(ctx) {
+  view.classList.add('full');
+  view.innerHTML = `<div class="mapwrap"><div id="bigmap"></div>
+    <div class="map-search"><span>In meiner Nähe</span><button class="iconbtn" id="locate" style="background:var(--accent);color:var(--accent-ink)">${I.locate}</button></div>
+    <div class="map-sheet"><div class="grab"></div><div id="near"><div class="spinner" style="margin:10px auto"></div></div></div></div>`;
+  const map = baseMap($('#bigmap'));
+  ctx.onLeave(() => map.remove());
+  map.setView([51.3, 9.5], 5);
+
+  const fps = (await store.listFootprints({ limit: 1000 })).filter(f => f.lat != null);
+  if (!ctx.alive()) return;
+  if (fps.length) map.fitBounds(fps.map(f => [f.lat, f.lng]), { padding: [60, 60], maxZoom: 12 });
+
+  // Einfaches Clustering nach Bildschirmabstand
+  const layer = L.layerGroup().addTo(map);
+  function draw() {
+    layer.clearLayers();
+    const clusters = [];
+    for (const f of fps) {
+      const pt = map.latLngToLayerPoint([f.lat, f.lng]);
+      const c = clusters.find(c => c.pt.distanceTo(pt) < 56);
+      if (c) c.items.push(f); else clusters.push({ pt, items: [f] });
+    }
+    for (const c of clusters) {
+      const f = c.items[0];
+      L.marker([f.lat, f.lng], { icon: photoPin(f, '', c.items.length) }).addTo(layer).on('click', () => {
+        if (c.items.length === 1 || map.getZoom() >= 17) location.hash = `#/footprint/${f.id}`;
+        else map.fitBounds(c.items.map(i => [i.lat, i.lng]), { padding: [60, 60] });
+      });
+    }
+    const center = map.getCenter();
+    const near = fps.map(f => ({ f, d: geo.distanceM({ lat: center.lat, lng: center.lng }, f) })).sort((a, b) => a.d - b.d).slice(0, 25);
+    $('#near').innerHTML = near.length ? near.map(({ f, d }) => `<a class="list-item" href="#/footprint/${f.id}">
+        <span class="thumb" style="${f.photos[0] ? `background-image:url('${f.photos[0].url}')` : ''}">${f.photos[0] ? '' : '📍'}</span>
+        <span class="txt"><b>${esc(f.title)}</b><small>${esc(f.author?.display_name)} · ${esc(f.place_name || '')} · ${d < 1000 ? Math.round(d) + ' m' : Math.round(d / 1000) + ' km'}</small></span></a>`).join('')
+      : '<p class="hint" style="text-align:center">Noch keine Footprints mit Ort.</p>';
+  }
+  map.on('zoomend moveend', draw);
+  draw();
+
+  let meMarker = null;
+  $('#locate').onclick = async () => {
+    try {
+      const p = await geo.getPosition();
+      if (!meMarker) meMarker = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: '<div class="me-dot"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }), zIndexOffset: 1000 }).addTo(map);
+      else meMarker.setLatLng([p.lat, p.lng]);
+      map.setView([p.lat, p.lng], 11);
+    } catch (e) { toast(e.message); }
+  };
+}
+
+// ---------------------------------------------------------------------
+//  Ansicht: Entdecken
+// ---------------------------------------------------------------------
+async function viewDiscover(ctx) {
+  spinner();
+  const [members, trips, fps] = await Promise.all([store.listMembers(), store.listTrips(), store.listFootprints({ limit: 500 })]);
+  if (!ctx.alive()) return;
+  const t0 = today();
+  const lastFp = {};
+  fps.forEach(f => { if (!lastFp[f.trip_id] || f.taken_at > lastFp[f.trip_id]) lastFp[f.trip_id] = f.taken_at; });
+  const onTheRoad = trips.filter(t => (t.start_date && t.start_date <= t0 && (!t.end_date || t.end_date >= t0))
+    || (lastFp[t.id] && Date.now() - Date.parse(lastFp[t.id]) < 7 * 86400000));
+  const countByOwner = {};
+  trips.forEach(t => { countByOwner[t.owner_id] = (countByOwner[t.owner_id] || 0) + 1; });
+  const countries = {};
+  fps.forEach(f => { if (f.country_code) countries[f.country_code] = (countries[f.country_code] || 0) + 1; });
+
+  view.innerHTML = `
+    <div class="searchbox" style="margin-bottom:6px"><input id="q" placeholder="Personen & Reisen suchen" type="search"></div>
+    <div id="results"></div>
+    <div id="sections">
+      <h1 style="font-size:30px;margin:18px 0 0">Entdecken</h1>
+      ${onTheRoad.length ? `<div class="section-title">Aktuell unterwegs</div><div class="hscroll">${onTheRoad.map(tripCard).join('')}</div>` : ''}
+      <div class="section-title">Mein Kreis <small>${members.length} Mitglied${members.length === 1 ? '' : 'er'}</small></div>
+      <div class="hscroll">${members.map(m => `<a class="member" href="#/u/${m.id}">${avatar(m, 'lg')}<b>${esc(m.display_name)}</b><small>${countByOwner[m.id] || 0} Reise${countByOwner[m.id] === 1 ? '' : 'n'}</small></a>`).join('')}</div>
+      ${store.mode === 'cloud' ? '<p class="hint">Neue Mitglieder lädst du im Supabase-Dashboard unter Authentication → Users → „Invite user“ ein.</p>' : ''}
+      ${Object.keys(countries).length ? `<div class="section-title">Länder im Kreis</div><div style="display:flex;flex-wrap:wrap;gap:8px">${Object.entries(countries).sort((a, b) => b[1] - a[1]).map(([c, n]) => `<span class="chip">${geo.flag(c)} ${esc(geo.countryName(c))} · ${n}</span>`).join('')}</div>` : ''}
+      <div class="section-title">Alle Reisen</div>
+      ${trips.length ? `<div class="trip-grid">${trips.map(tripCard).join('')}</div>` : '<div class="empty"><p>Noch keine Reisen im Kreis.</p></div>'}
+    </div>`;
+
+  $('#q').oninput = e => {
+    const q = e.target.value.trim().toLowerCase();
+    $('#sections').hidden = !!q;
+    if (!q) { $('#results').innerHTML = ''; return; }
+    const ms = members.filter(m => m.display_name.toLowerCase().includes(q));
+    const ts = trips.filter(t => (t.title + ' ' + (t.description || '')).toLowerCase().includes(q));
+    const fs = fps.filter(f => (f.title + ' ' + (f.place_name || '')).toLowerCase().includes(q)).slice(0, 20);
+    $('#results').innerHTML = `
+      ${ms.map(m => `<a class="list-item" href="#/u/${m.id}">${avatar(m)}<span class="txt"><b>${esc(m.display_name)}</b><small>Mitglied</small></span></a>`).join('')}
+      ${ts.map(t => `<a class="list-item" href="#/reise/${t.id}"><span class="thumb" style="${bgStyle(t.cover_url, t.id)}"></span><span class="txt"><b>${esc(t.title)}</b><small>Reise · ${esc(t.owner?.display_name)}</small></span></a>`).join('')}
+      ${fs.map(f => `<a class="list-item" href="#/footprint/${f.id}"><span class="thumb" style="${f.photos[0] ? `background-image:url('${f.photos[0].url}')` : ''}">${f.photos[0] ? '' : '📍'}</span><span class="txt"><b>${esc(f.title)}</b><small>Footprint · ${esc(f.place_name || '')}</small></span></a>`).join('')}
+      ${!ms.length && !ts.length && !fs.length ? '<p class="hint" style="text-align:center;margin-top:20px">Nichts gefunden.</p>' : ''}`;
+  };
+}
+
+// ---------------------------------------------------------------------
+//  Start
+// ---------------------------------------------------------------------
+(async function boot() {
+  view.innerHTML = '<div class="spinner"></div>';
+  try {
+    await store.init();
+    if (await store.session()) me = await store.me();
+    tracker.resume();
+  } catch (e) {
+    view.innerHTML = `<div class="empty"><div class="art">⚠️</div><h2>Start fehlgeschlagen</h2><p>${esc(e.message)}</p></div>`;
+    return;
+  }
+  window.addEventListener('hashchange', async () => {
+    if (!me && (await store.session())) me = await store.me();
+    route();
+  });
+  if (!location.hash) location.replace('#/start');
+  route();
+  setInterval(() => { if (document.visibilityState === 'visible' && me) refreshBadge(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me) refreshBadge(); });
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
