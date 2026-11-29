@@ -428,7 +428,7 @@ export const MUSIC = [
   { id: 'morning-sky', title: 'Morning Sky', artist: 'Centurion_of_war', mood: 'Morgen, sanft' },
   { id: 'apple-cider', title: 'Apple Cider', artist: 'Zane Little Music', mood: 'gemütlich, verspielt' },
 ];
-export const musicUrl = id => `music/${id}.m4a`;
+export const musicUrl = id => `music/${id}.mp3`;
 
 // Automatisch: jedes Mal ein anderes Stück (nicht das zuletzt benutzte)
 export function autoMusic() {
