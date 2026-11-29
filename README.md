@@ -21,9 +21,10 @@ Mit Mitreisenden gleichst du über **eine Datei in einem geteilten iCloud-Drive-
 
 ### Offline
 - Die App startet ohne Internet (Service Worker).
-- **Offline-Karten:** Karte → ⤓ (oder auf einer Reise „Karte dieser Reise offline speichern“). Mit dem Rahmen wählst du das Gebiet, dazu die Detailstufe. Die App zeigt vorher, wie viele Kartenteile und wie viele MB das sind (max. 8000 Kartenteile pro Bereich). Heruntergeladene Bereiche werden nie automatisch gelöscht.
+- **Karte:** [OpenFreeMap](https://openfreemap.org), eine Vektorkarte auf Basis von OpenStreetMap. Kostenlos, ohne API-Schlüssel und ohne Konto, dargestellt mit MapLibre GL in Leaflet. (CARTO verlangt seit Herbst 2026 einen API-Schlüssel und wird nicht mehr genutzt.)
+- **Offline-Karten:** Karte → ⤓ (oder auf einer Reise „Karte dieser Reise offline speichern“). Mit dem Rahmen wählst du das Gebiet, dazu die Detailstufe (Zoom 12/13/14, darüber wird die Vektorkarte scharf hochskaliert). Die App zeigt vorher die Zahl der Kartenteile und die Größe. Nach den Regeln von OpenFreeMap sind es pro Download höchstens 3000 Kartenteile und 50 MB, mit höchstens 4 gleichzeitigen Anfragen. Größere Gebiete teilst du in mehrere Bereiche auf. Stil, Symbole und Schriften werden mitgespeichert. Heruntergeladene Bereiche werden nie automatisch gelöscht.
 - **Hotspots:** Museen, Burgen und Schlösser, Aussichtspunkte, Denkmäler, Kirchen, Zoos, Gipfel, Wasserfälle, Strände, Naturschutzgebiete … aus OpenStreetMap (Overpass-API), bis zu 500 je Bereich, sortiert nach Bedeutung. Offline verfügbar sind Name, Art, Beschreibung, Adresse, Öffnungszeiten und Eintritt. Ein Tipp auf einen Hotspot öffnet „Hier einen Footprint posten“ mit fertig eingetragenem Ort.
-- Zusätzlich bleiben Kartenausschnitte, die du angesehen hast, gespeichert (bis ca. 4000 Kacheln). Ohne Kacheln zeigt die Karte Ländergrenzen.
+- Zusätzlich bleiben Kartenteile, die du angesehen hast, gespeichert (bis ca. 3000).
 - Satellitenbilder (Esri) dürfen laut Nutzungsbedingungen nicht offline gespeichert werden, deshalb wird nur die Straßenkarte heruntergeladen.
 - Das Land eines Footprints wird ohne Internet erkannt. Nur der Ortsname und die Ortssuche brauchen eine Verbindung.
 
@@ -45,7 +46,7 @@ Neue Einträge beider Seiten werden zusammengeführt, Löschungen werden mit üb
 
 ## Erinnerungen (PDF, Webseite, Video)
 
-Alles wird auf dem Gerät erzeugt. Die Kartenbilder kommen mit Internet von CARTO/OpenStreetMap, offline von den eingebauten Länderumrissen.
+Alles wird auf dem Gerät erzeugt. Das Kartenbild ist ein Standbild der OpenFreeMap-Vektorkarte, offline aus dem Speicher. Fehlt dort etwas, werden die eingebauten Länderumrisse gezeichnet.
 - **Flyover-Video:** Es wird in Echtzeit aufgenommen (ca. 15–60 Sekunden), währenddessen den Bildschirm anlassen. Bevorzugt entsteht MP4 (H.264 mit AAC- oder Opus-Ton), ältere Browser liefern WebM.
 - **Fotos im Video:** An jeder Station erscheint eine Foto-Karte. Bei mehreren Fotos blendet sie nacheinander bis zu 4 Fotos durch (bei über 14 Stationen bis zu 2). Bis zu 3 Stationen werden bildfüllend gezeigt: die erste und die letzte mit Foto sowie die mit den meisten Fotos. Footprints ohne Ort werden nach ihrer Uhrzeit zwischen die Stationen einsortiert.
 - **Musik:** Jedes Video bekommt automatisch eines von 7 gemeinfreien Stücken (CC0), jedes Mal ein anderes. Du kannst ein Stück auch gezielt wählen, eine eigene Audiodatei nehmen oder „Keine Musik“ einstellen. Dazu gibt es Soundeffekte (Flug-Rauschen, Glöckchen an den Stationen), die sich abschalten lassen. Die Musik wird beim ersten Start im Hintergrund gespeichert und funktioniert dann auch offline. Quellen: [`docs/music/CREDITS.md`](docs/music/CREDITS.md).

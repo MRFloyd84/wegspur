@@ -1,11 +1,11 @@
 // Wegspur Service Worker: App-Dateien und angesehene Kartenkacheln offline verfügbar
-const CACHE = 'wegspur-v14';
+const CACHE = 'wegspur-v15';
 const TILES = 'wegspur-tiles-v1';
 const OFFLINE = 'wegspur-offline-tiles'; // heruntergeladene Bereiche – werden nie automatisch gelöscht
 const MAX_TILES = 4000; // ca. 60–100 MB Kartenkacheln für unterwegs
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/config.js', 'js/geo.js', 'js/store-local.js', 'js/store-supabase.js', 'js/demo-seed.js', 'js/world-data.js', 'js/export.js', 'js/offline.js',
+  'js/app.js', 'js/config.js', 'js/geo.js', 'js/store-local.js', 'js/store-supabase.js', 'js/demo-seed.js', 'js/world-data.js', 'js/export.js', 'js/offline.js', 'js/basemap.js', 'vendor/leaflet-maplibre-gl.js', 'vendor/maplibre/maplibre-gl.mjs', 'vendor/maplibre/maplibre-gl-worker.mjs', 'vendor/maplibre/maplibre-gl.css',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/exifr.js', 'vendor/supabase.js', 'vendor/d3-array.min.js', 'vendor/d3-geo.min.js', 'vendor/topojson-client.min.js', 'vendor/jspdf.umd.min.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-180.png',
 ];
@@ -18,14 +18,14 @@ self.addEventListener('install', e => {
   self.skipWaiting();
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== TILES && k !== OFFLINE).map(k => caches.delete(k)))));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== TILES && k !== OFFLINE && k !== 'wegspur-vt').map(k => caches.delete(k)))));
   self.clients.claim();
 });
 async function trimTiles() {
   const c = await caches.open(TILES), keys = await c.keys();
   for (const k of keys.slice(0, Math.max(0, keys.length - MAX_TILES))) await c.delete(k);
 }
-const isTile = h => h.endsWith('basemaps.cartocdn.com') || h === 'server.arcgisonline.com';
+const isTile = h => h === 'server.arcgisonline.com'; // Vektorkarte cacht die App selbst (basemap.js)
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   // Kartenkacheln: einmal angesehen = offline verfügbar

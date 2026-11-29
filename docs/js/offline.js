@@ -2,20 +2,19 @@
 //  Offline-Karten: Bereich herunterladen (Kartenkacheln) + Hotspots
 //  (Sehenswürdigkeiten aus OpenStreetMap über die Overpass-API)
 // =====================================================================
-export const OFFLINE_CACHE = 'wegspur-offline-tiles';
+import { OFFLINE_CACHE, cacheKey, styleAssets } from './basemap.js';
+export { OFFLINE_CACHE };
 const DB = 'wegspur-offline';
-export const MAX_TILES = 8000;           // Obergrenze pro Bereich (fair gegenüber dem Kartendienst)
-export const DETAIL = {                  // Detailstufen → höchste Zoomstufe
+// Regeln von OpenFreeMap für Offline-Downloads: max. 3000 Kartenteile und 50 MB je Download, max. 4 gleichzeitig
+export const MAX_TILES = 3000;
+export const MAX_BYTES = 50 * 1024 * 1024;
+const PARALLEL = 4;
+export const DETAIL = {                  // Detailstufen → höchste Zoomstufe der Vektorkarte (max. 14, darüber wird hochskaliert)
   overview: { z: 12, label: 'Übersicht', hint: 'Orte & Hauptstraßen' },
-  streets: { z: 14, label: 'Straßen', hint: 'gut zum Navigieren' },
-  detail: { z: 16, label: 'Detail', hint: 'jede Gasse' },
+  streets: { z: 13, label: 'Straßen', hint: 'gut zum Navigieren' },
+  detail: { z: 14, label: 'Detail', hint: 'jede Gasse & Hausnummer' },
 };
 const MIN_Z = 4;
-const retina = () => (window.devicePixelRatio || 1) > 1;
-
-// gleiche Adresse, die die Karte (Leaflet) anfragt – sonst findet sie die Kacheln nicht
-export const tileUrl = (z, x, y) =>
-  `https://${'abcd'[Math.abs(x + y) % 4]}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}${retina() ? '@2x' : ''}.png`;
 
 const lon2x = (lon, z) => Math.floor((lon + 180) / 360 * 2 ** z);
 const lat2y = (lat, z) => {
@@ -25,17 +24,16 @@ const lat2y = (lat, z) => {
 
 export function tileCount(b, zmax) {
   let n = 0;
-  for (let z = MIN_Z; z <= zmax; z++) {
-    n += (lon2x(b.e, z) - lon2x(b.w, z) + 1) * (lat2y(b.s, z) - lat2y(b.n, z) + 1);
-  }
+  for (let z = MIN_Z; z <= zmax; z++) n += (lon2x(b.e, z) - lon2x(b.w, z) + 1) * (lat2y(b.s, z) - lat2y(b.n, z) + 1);
   return n;
 }
-function* tiles(b, zmax) {
+function* tileXYZ(b, zmax) {
   for (let z = MIN_Z; z <= zmax; z++)
     for (let x = lon2x(b.w, z); x <= lon2x(b.e, z); x++)
-      for (let y = lat2y(b.n, z); y <= lat2y(b.s, z); y++) yield tileUrl(z, x, y);
+      for (let y = lat2y(b.n, z); y <= lat2y(b.s, z); y++) yield [z, x, y];
 }
-export const estimateBytes = n => n * (retina() ? 26000 : 13000);
+const keyOf = (z, x, y) => cacheKey(`https://tiles.openfreemap.org/planet/v/${z}/${x}/${y}.pbf`);
+export const estimateBytes = n => n * 28000;
 
 // ---------- kleine IndexedDB ----------
 let dbp = null;
@@ -67,40 +65,56 @@ export async function allPois() {
 export async function downloadArea({ name, bounds, detail, withPois }, { onProgress = () => {}, signal } = {}) {
   const zmax = DETAIL[detail].z;
   const total = tileCount(bounds, zmax);
-  if (total > MAX_TILES) throw new Error(`Der Bereich ist zu groß (${total.toLocaleString('de-DE')} Kartenteile, max. ${MAX_TILES.toLocaleString('de-DE')}). Zoome hinein oder wähle eine geringere Detailstufe.`);
+  if (total > MAX_TILES) throw new Error(`Der Bereich ist zu groß (${total.toLocaleString('de-DE')} Kartenteile, max. ${MAX_TILES.toLocaleString('de-DE')} je Download). Zoome hinein, wähle eine geringere Detailstufe oder teile das Gebiet in mehrere Bereiche.`);
   try { await navigator.storage?.persist?.(); } catch {}
   const cache = await caches.open(OFFLINE_CACHE);
-  const urls = [...tiles(bounds, zmax)];
-  let done = 0, failed = 0, bytes = 0;
-  const queue = urls.slice();
+
+  // 1) Stil, Kartenbeschreibung, Symbole und Schriften (damit die Karte offline überhaupt zeichnen kann)
+  onProgress({ phase: 'assets', done: 0, total, failed: 0, bytes: 0 });
+  const { assets, tileTemplate } = await styleAssets();
+  if (!tileTemplate) throw new Error('Kartenbeschreibung nicht erreichbar – besteht eine Internetverbindung?');
+  let bytes = 0;
+  for (const u of assets) {
+    if (signal?.aborted) throw new DOMException('Abgebrochen', 'AbortError');
+    try {
+      const r = await fetch(u, { mode: 'cors', signal });
+      if (r.ok) { bytes += (await r.clone().blob()).size; await cache.put(cacheKey(u), r); }
+    } catch (e) { if (e.name === 'AbortError') throw e; }
+  }
+
+  // 2) Kartenteile – höchstens 4 gleichzeitig
+  const queue = [...tileXYZ(bounds, zmax)];
+  let done = 0, failed = 0, stoppedForSize = false;
   const worker = async () => {
     while (queue.length) {
       if (signal?.aborted) throw new DOMException('Abgebrochen', 'AbortError');
-      const url = queue.shift();
+      if (bytes > MAX_BYTES) { stoppedForSize = true; queue.length = 0; break; }
+      const [z, x, y] = queue.shift();
+      const key = keyOf(z, x, y);
       try {
-        const hit = await cache.match(url, { ignoreVary: true });
-        if (hit) { bytes += Number(hit.headers.get('content-length')) || 0; }
+        const hit = await cache.match(key);
+        if (hit) bytes += Number(hit.headers.get('content-length')) || 20000;
         else {
+          const url = tileTemplate.replace('{z}', z).replace('{x}', x).replace('{y}', y);
           let r = null;
           for (let attempt = 0; attempt < 2 && !r; attempt++) {
-            // cache: 'reload' → am Service Worker vorbei direkt in den Offline-Cache
-            try { const x = await fetch(url, { mode: 'cors', cache: 'reload', signal }); if (x.ok) r = x; } catch (e) { if (e.name === 'AbortError') throw e; }
+            try { const res = await fetch(url, { mode: 'cors', signal }); if (res.ok || res.status === 204) r = res; } catch (e) { if (e.name === 'AbortError') throw e; }
           }
-          if (r) { const blob = await r.clone().blob(); bytes += blob.size; await cache.put(url, r); }
+          if (r) { bytes += (await r.clone().blob()).size; await cache.put(key, r); }
           else failed++;
         }
       } catch (e) { if (e.name === 'AbortError') throw e; failed++; }
       done++;
-      if (done % 8 === 0 || done === total) onProgress({ phase: 'tiles', done, total, failed, bytes });
+      if (done % 6 === 0 || done === total) onProgress({ phase: 'tiles', done, total, failed, bytes });
     }
   };
-  await Promise.all(Array.from({ length: 6 }, worker));
+  await Promise.all(Array.from({ length: PARALLEL }, worker));
   if (failed > total * 0.5) throw new Error('Die meisten Kartenteile konnten nicht geladen werden – besteht eine Internetverbindung?');
 
   const area = {
     id: (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()),
-    name: name || 'Bereich', bounds, detail, zmax, tiles: total, failed, bytes,
-    created_at: new Date().toISOString(), pois: 0, retina: retina(),
+    name: name || 'Bereich', bounds, detail, zmax, tiles: done, failed, bytes, stoppedForSize,
+    created_at: new Date().toISOString(), pois: 0, kind: 'vector',
   };
   if (withPois) {
     onProgress({ phase: 'pois', done, total, failed, bytes });
@@ -122,11 +136,11 @@ export async function deleteArea(id) {
   const areas = await listAreas();
   const target = areas.find(a => a.id === id);
   if (!target) return;
-  // Kacheln behalten, die ein anderer Bereich noch braucht
+  // Kartenteile behalten, die ein anderer Bereich noch braucht (Stil & Schriften bleiben immer)
   const keep = new Set();
-  areas.filter(a => a.id !== id).forEach(a => { for (const u of tiles(a.bounds, a.zmax)) keep.add(u); });
+  areas.filter(a => a.id !== id).forEach(a => { for (const [z, x, y] of tileXYZ(a.bounds, a.zmax)) keep.add(keyOf(z, x, y)); });
   const cache = await caches.open(OFFLINE_CACHE);
-  for (const u of tiles(target.bounds, target.zmax)) if (!keep.has(u)) await cache.delete(u);
+  if (target.kind === 'vector') for (const [z, x, y] of tileXYZ(target.bounds, target.zmax)) { const k = keyOf(z, x, y); if (!keep.has(k)) await cache.delete(k); }
   const st = await store('pois', 'readwrite');
   const keys = await req(st.index('area').getAllKeys(id));
   const st2 = await store('pois', 'readwrite');

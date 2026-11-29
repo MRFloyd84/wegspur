@@ -289,16 +289,20 @@ function baseMap(el, opts = {}) {
       style: { color: '#4a525d', weight: 0.8, fillColor: '#2c323a', fillOpacity: 1 },
     }).addTo(map);
   }).catch(() => {});
-  const dark = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-    maxZoom: 19, subdomains: 'abcd',
-    attribution: '© <a href="https://www.openstreetmap.org/copyright">OSM</a> © <a href="https://carto.com/">CARTO</a>',
-  });
   const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
     maxZoom: 19, attribution: 'Bilder © Esri',
   });
-  (localStorage.getItem('wegspur.layer') === 'sat' ? sat : dark).addTo(map);
-  map.on('baselayerchange', e => localStorage.setItem('wegspur.layer', e.layer === sat ? 'sat' : 'dark'));
-  if (opts.layers !== false) L.control.layers({ Karte: dark, Satellit: sat }, null, { position: 'bottomright' }).addTo(map);
+  const ctrl = opts.layers !== false ? L.control.layers({ Satellit: sat }, null, { position: 'bottomright' }).addTo(map) : null;
+  const wantSat = !opts.forceVector && localStorage.getItem('wegspur.layer') === 'sat';
+  if (wantSat) sat.addTo(map);
+  // Vektorkarte (OpenFreeMap) wird nachgeladen; offline kommt sie aus dem Speicher
+  import('./basemap.js').then(async bm => [bm, await bm.vectorLayer()]).then(([bm, vec]) => {
+    if (!map._container || !map._loaded && !map._mapPane) return;
+    vec.getAttribution = () => bm.ATTRIBUTION; // Pflicht-Hinweis für OpenFreeMap/OpenStreetMap
+    ctrl?.addBaseLayer(vec, 'Karte');
+    if (!wantSat) vec.addTo(map);
+    map.on('baselayerchange', e => localStorage.setItem('wegspur.layer', e.layer === sat ? 'sat' : 'vector'));
+  }).catch(e => console.warn('Vektorkarte nicht verfügbar', e));
   return map;
 }
 function photoPin(fp, cls = '', count = 0) {
@@ -1755,13 +1759,15 @@ async function viewOffline(ctx) {
         <div class="area-main"><b>${esc(a.name)}</b>
           <small>${esc(off.DETAIL[a.detail]?.label || '')} · ${a.tiles.toLocaleString('de-DE')} Kartenteile · ${fmtSize(a.bytes || 0)}${a.pois ? ` · ⭐ ${a.pois} Hotspots` : ''} · ${esc(fmtDate(a.created_at))}</small>
           ${a.poiError ? `<small style="color:var(--accent)">Hotspots fehlen: ${esc(a.poiError)}</small>` : ''}
-          ${a.failed ? `<small style="color:var(--accent)">${a.failed} Kartenteile fehlen – einfach noch einmal herunterladen.</small>` : ''}</div>
+          ${a.failed ? `<small style="color:var(--accent)">${a.failed} Kartenteile fehlen – einfach noch einmal herunterladen.</small>` : ''}
+          ${a.stoppedForSize ? '<small style="color:var(--accent)">Bei 50 MB gestoppt – den Rest als zweiten, kleineren Bereich laden.</small>' : ''}
+          ${a.kind !== 'vector' ? '<small style="color:var(--accent)">Alte Kartenart – bitte löschen und neu herunterladen.</small>' : ''}</div>
         <div class="area-btns"><a class="btn ghost" href="#/karte?bereich=${a.id}">Karte</a><button class="btn danger" data-delarea="${a.id}" aria-label="Löschen">🗑️</button></div>
       </div>`).join('') : '<div class="empty"><p>Noch keine Bereiche gespeichert. Tipp: Lade die Karte zu Hause im WLAN herunter, dann hast du sie unterwegs auch ohne Netz.</p></div>'}
     ${info ? `<p class="hint">Speicher dieser App: ${fmtSize(info.used)}${info.quota ? ` von ca. ${fmtSize(info.quota)} verfügbar` : ''}.</p>` : ''}
-    <p class="hint">Karten: © OpenStreetMap-Mitwirkende, © CARTO. Satellitenbilder dürfen nicht offline gespeichert werden. Bitte nur Gebiete laden, die du wirklich brauchst.</p>`;
+    <p class="hint">Karten: © OpenFreeMap, © OpenMapTiles, © OpenStreetMap-Mitwirkende – kostenlos und ohne Konto. Pro Download max. ${off.MAX_TILES.toLocaleString('de-DE')} Kartenteile und 50 MB (Regel von OpenFreeMap); größere Gebiete einfach in mehrere Bereiche teilen. Satellitenbilder dürfen nicht offline gespeichert werden.</p>`;
 
-  const map = baseMap($('#dlmap'), { layers: false });
+  const map = baseMap($('#dlmap'), { layers: false, forceVector: true });
   ctx.onLeave(() => { map.remove(); ctrl?.abort(); });
   // Startausschnitt: Reise (?reise=), sonst letzter Bereich, sonst Standort/Deutschland
   const tripId = ctx.query.get('reise');
@@ -1786,10 +1792,10 @@ async function viewOffline(ctx) {
   let geoTimer = null;
   function update() {
     if (!ctx.alive()) return;
-    const b = frameBounds(), n = off.tileCount(b, off.DETAIL[detail].z), tooBig = n > off.MAX_TILES;
+    const b = frameBounds(), n = off.tileCount(b, off.DETAIL[detail].z), tooBig = n > off.MAX_TILES || off.estimateBytes(n) > off.MAX_BYTES;
     const km = geo.distanceM({ lat: b.n, lng: b.w }, { lat: b.n, lng: b.e }) / 1000, km2 = geo.distanceM({ lat: b.n, lng: b.w }, { lat: b.s, lng: b.w }) / 1000;
     $('#dlest').innerHTML = `<b>${Math.round(km)} × ${Math.round(km2)} km</b> · ≈ ${n.toLocaleString('de-DE')} Kartenteile · ca. ${fmtSize(off.estimateBytes(n))}`
-      + (tooBig ? `<br><span style="color:var(--danger)">Zu groß – zoome hinein oder wähle eine geringere Detailstufe (max. ${off.MAX_TILES.toLocaleString('de-DE')}).</span>` : '');
+      + (tooBig ? `<br><span style="color:var(--danger)">Zu groß für einen Download – zoome hinein, wähle eine geringere Detailstufe oder teile das Gebiet in mehrere Bereiche (max. ${off.MAX_TILES.toLocaleString('de-DE')} Kartenteile / 50 MB).</span>` : '');
     $('#dlgo').disabled = tooBig && !ctrl;
     if (!nameTouched && navigator.onLine !== false) {
       clearTimeout(geoTimer);
@@ -1824,7 +1830,7 @@ async function viewOffline(ctx) {
         onProgress: pr => {
           if (!ctx.alive()) return;
           $('#dlbar i').style.width = `${Math.round(pr.done / pr.total * (pr.phase === 'pois' ? 100 : 95))}%`;
-          $('#dlest').textContent = pr.phase === 'pois' ? 'Sehenswürdigkeiten werden geladen …' : `${pr.done.toLocaleString('de-DE')} von ${pr.total.toLocaleString('de-DE')} Kartenteilen · ${fmtSize(pr.bytes)}${pr.failed ? ` · ${pr.failed} fehlgeschlagen` : ''}`;
+          $('#dlest').textContent = pr.phase === 'pois' ? 'Sehenswürdigkeiten werden geladen …' : pr.phase === 'assets' ? 'Kartenstil und Schriften werden geladen …' : `${pr.done.toLocaleString('de-DE')} von ${pr.total.toLocaleString('de-DE')} Kartenteilen · ${fmtSize(pr.bytes)}${pr.failed ? ` · ${pr.failed} fehlgeschlagen` : ''}`;
         },
       });
       toast(`„${area.name}“ ist offline verfügbar${area.pois ? ` – mit ${area.pois} Hotspots` : ''}.`, 5000);

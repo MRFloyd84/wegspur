@@ -5,7 +5,6 @@
 // =====================================================================
 import * as geo from './geo.js';
 
-const TILE_URL = (z, x, y) => `https://${'abcd'[(x + y) % 4]}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
 const C = { bg: '#16202b', land: '#2c323a', border: '#4a525d', route: '#4fc3b0', accent: '#ffb547', text: '#f2f0eb', muted: '#a3a7ae', gap: '#a3a7ae' };
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
@@ -123,19 +122,6 @@ function chooseZoom(pts, maxW, maxH, maxZ = 15) {
   return 1;
 }
 
-async function fetchTile(z, x, y, timeoutMs = 6000) {
-  const n = 2 ** z;
-  const xx = ((x % n) + n) % n;
-  if (y < 0 || y >= n) return null;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const r = await fetch(TILE_URL(z, xx, y), { mode: 'cors', signal: ctrl.signal });
-    if (!r.ok) return null;
-    return await createImageBitmap(await r.blob());
-  } catch { return null; } finally { clearTimeout(timer); }
-}
-
 async function drawOutlines(ctx, z, x0, y0, w, h) {
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, w, h);
   // dezentes Gradnetz
@@ -167,28 +153,23 @@ export async function renderBase(pts, w, h, { pad = 60, maxZ = 15, tiles = true,
   const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
   const ctx = canvas.getContext('2d');
   await drawOutlines(ctx, z, x0, y0, w, h);
-  let ok = 0, total = 0;
-  if (tiles && navigator.onLine !== false) {
-    const jobs = [];
-    for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + w) / 256); tx++)
-      for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + h) / 256); ty++) jobs.push([tx, ty]);
-    total = jobs.length;
-    let done = 0;
-    const worker = async () => {
-      while (jobs.length) {
-        const [tx, ty] = jobs.shift();
-        const bmp = await fetchTile(z, tx, ty);
-        if (bmp) { ctx.drawImage(bmp, tx * 256 - x0, ty * 256 - y0); ok++; }
-        onProgress(++done / total);
-      }
-    };
-    await Promise.all(Array.from({ length: 6 }, worker));
+  // Vektorkarte (OpenFreeMap) als Standbild – offline aus dem Speicher, sonst bleiben die Länderumrisse
+  let usedTiles = false;
+  if (tiles) {
+    onProgress(0.1);
+    try {
+      const bm = await import('./basemap.js');
+      const n = 256 * 2 ** z, cxp = x0 + w / 2, cyp = y0 + h / 2;
+      const center = { lng: cxp / n * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * cyp / n))) * 180 / Math.PI };
+      const shot = await bm.snapshot(w, h, center, z, navigator.onLine === false ? 6000 : 20000);
+      if (shot) { ctx.drawImage(shot, 0, 0); usedTiles = true; }
+    } catch { /* Umrisse bleiben */ }
+    onProgress(1);
   }
-  const usedTiles = ok > 0;
   return {
     canvas, z, x0, y0, usedTiles,
     project: p => [mx(p.lng, z) - x0, my(p.lat, z) - y0],
-    attribution: usedTiles ? '© OpenStreetMap © CARTO' : 'Karte: Natural Earth',
+    attribution: usedTiles ? '© OpenFreeMap © OpenMapTiles © OpenStreetMap' : 'Karte: Natural Earth',
   };
 }
 
