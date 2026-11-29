@@ -25,7 +25,7 @@ function paint(label, seed) {
 
 const TRIPS = [
   {
-    title: 'Wochenende am Niederrhein', description: 'Mit dem Rad von Rees über Kalkar nach Xanten.',
+    title: 'Wochenende am Niederrhein', category: 'rad', description: 'Mit dem Rad von Rees über Kalkar nach Xanten.',
     start: -12, end: -10,
     fps: [
       { t: 'Start an der Rheinpromenade', b: 'Kaffee am Wasser, dann geht’s los.', lat: 51.7591, lng: 6.3976, p: 'Rees', d: -12, h: 9 },
@@ -35,7 +35,7 @@ const TRIPS = [
     ],
   },
   {
-    title: 'Sommer in Schweden', description: 'Mit dem Wohnmobil durch Südschweden.',
+    title: 'Sommer in Schweden', category: 'camping', description: 'Mit dem Wohnmobil durch Südschweden.',
     start: -120, end: -106,
     fps: [
       { t: 'Ankunft in Malmö', b: 'Über die Öresundbrücke – spektakulär.', lat: 55.6050, lng: 13.0038, p: 'Malmö', cc: 'SE', d: -120, h: 18 },
@@ -57,7 +57,7 @@ export async function seedDemo(store, { social = false } = {}) {
   let seed = 1;
   const saved = [];
   for (const tr of TRIPS) {
-    const trip = await store.saveTrip({ title: tr.title, description: tr.description, start_date: dayIso(tr.start).slice(0, 10), end_date: dayIso(tr.end).slice(0, 10), visibility: 'kreis' });
+    const trip = await store.saveTrip({ title: tr.title, category: tr.category, description: tr.description, start_date: dayIso(tr.start).slice(0, 10), end_date: dayIso(tr.end).slice(0, 10), visibility: 'kreis' });
     const track = [];
     let prev = null;
     for (const f of tr.fps) {

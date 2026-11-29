@@ -9,7 +9,7 @@ Mit Mitreisenden gleichst du über **eine Datei in einem geteilten iCloud-Drive-
 
 | Bereich | Was drin ist |
 |---|---|
-| **Start** | GPS-Tracker-Schalter, „Neue Reise“, Reisen als Karten, Tagebuch aller Footprints, Abgleich-Leiste |
+| **Start** | GPS-Tracker-Schalter, „Neue Reise“, Reisen als Karten, **Filterleiste nach Reiseart** (Städtereise, Roadtrip, Wandern, Camping … oder eigene), Tagebuch aller Footprints, Abgleich-Leiste |
 | **Footprint (+)** | Mehrere Fotos (werden verkleinert), Ort und Zeit automatisch aus den Foto-Daten, sonst aktueller Standort, Ortssuche, Pin auf der Karte verschieben |
 | **Karte** | Alle Footprints als Foto-Pins mit Gruppierung, „In meiner Nähe“, Liste nach Entfernung, Karte oder Satellit |
 | **Statistik** | Weltkarte mit besuchten Ländern, Anteil an der Welt, Kontinente, km, „× um die Erde“, Reisetage, Jahr für Jahr, Extrempunkte, Länderliste |

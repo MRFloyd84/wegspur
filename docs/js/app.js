@@ -163,10 +163,47 @@ function placeLine(fp) {
   return `📍 ${esc(fp.place_name || geo.countryName(fp.country_code))} ${geo.flag(fp.country_code)}`;
 }
 
+// ---------- Reise-Kategorien ----------
+const CATEGORIES = [
+  ['stadt', '🏙️', 'Städtereise'], ['roadtrip', '🚗', 'Roadtrip'], ['wandern', '🥾', 'Wandern'],
+  ['strand', '🏖️', 'Strand & Meer'], ['camping', '🚐', 'Camping & Wohnmobil'], ['rad', '🚲', 'Radtour'],
+  ['kreuzfahrt', '🛳️', 'Kreuzfahrt'], ['wochenende', '🧳', 'Wochenendtrip'], ['ausflug', '📍', 'Tagesausflug'],
+  ['winter', '⛷️', 'Winterurlaub'], ['fern', '✈️', 'Fernreise'],
+];
+function catInfo(c) {
+  if (!c) return null;
+  const hit = CATEGORIES.find(x => x[0] === c);
+  return hit ? { id: hit[0], emoji: hit[1], label: hit[2] } : { id: c, emoji: '✨', label: c };
+}
+const NO_CAT = '__ohne';
+let catFilter = (() => { try { return localStorage.getItem('wegspur.catFilter') || ''; } catch { return ''; } })();
+function setCatFilter(v) { catFilter = v; try { localStorage.setItem('wegspur.catFilter', v); } catch {} }
+const tripMatches = t => !catFilter || (catFilter === NO_CAT ? !t.category : t.category === catFilter);
+
+// Filterleiste: „Alle“ + nur die Kategorien, die tatsächlich vorkommen
+function catBar(trips) {
+  const counts = new Map(); let none = 0;
+  trips.forEach(t => { if (t.category) counts.set(t.category, (counts.get(t.category) || 0) + 1); else none++; });
+  if (!counts.size) { if (catFilter) setCatFilter(''); return ''; }
+  if (catFilter && catFilter !== NO_CAT && !counts.has(catFilter)) setCatFilter('');
+  if (catFilter === NO_CAT && !none) setCatFilter('');
+  const order = [...counts.keys()].sort((a, b) => {
+    const ia = CATEGORIES.findIndex(x => x[0] === a), ib = CATEGORIES.findIndex(x => x[0] === b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+  });
+  const chip = (v, label, n) => `<button class="catchip ${catFilter === v ? 'on' : ''}" data-cat="${esc(v)}">${label}<small>${n}</small></button>`;
+  return `<div class="catbar hscroll">${chip('', 'Alle', trips.length)}${order.map(c => { const i = catInfo(c); return chip(c, `${i.emoji} ${esc(i.label)}`, counts.get(c)); }).join('')}${none ? chip(NO_CAT, 'Ohne Kategorie', none) : ''}</div>`;
+}
+function bindCatBar() {
+  $$('[data-cat]').forEach(b => b.onclick = () => { setCatFilter(b.dataset.cat); route(); });
+  $$('.catbar').forEach(bar => { const on = $('.catchip.on', bar); if (on) bar.scrollLeft = Math.max(0, on.offsetLeft - bar.clientWidth / 2 + on.offsetWidth / 2); });
+}
+
 function tripCard(t) {
   const live = tracker.state?.tripId === t.id ? '<span class="tracker-live">● Tracker aktiv</span>' : '';
+  const cat = catInfo(t.category);
   return `<a class="hcard trip" href="#/reise/${t.id}" style="${bgStyle(t.cover_url, t.id)}">
-    ${live}<div class="t">${esc(t.title)}</div><div class="s">${esc(fmtRange(t.start_date, t.end_date) || (t.owner?.display_name ?? ''))}</div></a>`;
+    ${cat ? `<span class="cat-badge" title="${esc(cat.label)}">${cat.emoji}</span>` : ''}${live}<div class="t">${esc(t.title)}</div><div class="s">${esc(fmtRange(t.start_date, t.end_date) || (t.owner?.display_name ?? ''))}</div></a>`;
 }
 
 function fpCard(fp, { showAuthor = SOCIAL || companions > 0 } = {}) {
@@ -398,9 +435,14 @@ async function viewLogin(ctx) {
 // ---------------------------------------------------------------------
 async function viewStart(ctx) {
   spinner();
-  const [myTrips, feed] = await Promise.all([editableTrips(), store.listFootprints({ limit: 40 })]);
+  const [allTrips, allFeed] = await Promise.all([editableTrips(), store.listFootprints({ limit: 200 })]);
   if (!ctx.alive()) return;
   const ts = tracker.state;
+  const bar = catBar(allTrips);
+  const myTrips = allTrips.filter(tripMatches);
+  const tripIds = new Set(myTrips.map(t => t.id));
+  const feed = (catFilter ? allFeed.filter(f => tripIds.has(f.trip_id)) : allFeed).slice(0, 40);
+  const catLabel = catFilter ? (catFilter === NO_CAT ? 'Ohne Kategorie' : catInfo(catFilter).label) : '';
   view.innerHTML = `
     <div class="topbar"><div class="logo">${LOGO}<span>Weg<b>spur</b></span></div>
       <div style="display:flex;gap:8px">${SOCIAL ? `<a class="iconbtn bell" href="#/benachrichtigungen" aria-label="Benachrichtigungen">${I.bell}<span class="badge" id="bell-badge" hidden></span></a>`
@@ -410,6 +452,7 @@ async function viewStart(ctx) {
     ${LOCAL ? syncBar() : ''}
     ${trackerPanel(ts)}
     <div class="section-title">Aktuelle & meine Reisen</div>
+    ${bar}
     <div class="hscroll">
       <div class="hcard small">
         <div class="icon">${I.compass}</div><div>Tracker</div>
@@ -419,11 +462,12 @@ async function viewStart(ctx) {
       <a class="hcard" href="#/reise/neu"><div class="big">+</div><div>Neue Reise</div></a>
       ${myTrips.map(tripCard).join('')}
     </div>
-    <div class="section-title">${SOCIAL ? 'Feed' : 'Tagebuch'}</div>
+    <div class="section-title">${SOCIAL ? 'Feed' : 'Tagebuch'}${catLabel ? ` <small>${esc(catLabel)}</small>` : ''}</div>
     ${feed.length ? feed.map(f => fpCard(f)).join('')
+      : catFilter && allFeed.length ? `<div class="empty"><p>In „${esc(catLabel)}“ gibt es noch keine Footprints.</p></div>`
       : `<div class="empty"><div class="art">🧭</div><h2>Noch keine Footprints</h2><p>${SOCIAL ? 'Hier erscheinen die Reise-Momente von dir und deinem Kreis.' : 'Hier sammelt sich dein Reisetagebuch – Fotos, Gedanken und Orte, auch ohne Internet.'}</p><a class="btn primary" href="#/footprint/neu">+ Footprint posten</a>
-        ${LOCAL && !myTrips.length ? '<p class="hint" style="margin-top:14px"><a href="#" data-seed style="color:var(--accent);font-weight:700">Beispieldaten laden</a> zum Ausprobieren</p>' : ''}</div>`}`;
-  bindSyncBar();
+        ${LOCAL && !allTrips.length ? '<p class="hint" style="margin-top:14px"><a href="#" data-seed style="color:var(--accent);font-weight:700">Beispieldaten laden</a> zum Ausprobieren</p>' : ''}</div>`}`;
+  bindSyncBar(); bindCatBar();
   $('[data-menu]').onclick = openMenu;
   $('[data-tracker]').onclick = () => toggleTracker();
   $('[data-seed]')?.addEventListener('click', async e => { e.preventDefault(); toast('Beispieldaten werden erzeugt …'); await seedDemo(store, { social: SOCIAL }); route(); });
@@ -465,10 +509,12 @@ async function renderProfile(ctx, profile, isMe) {
       : `<a class="btn block" href="#/u/${profile.id}/statistik" style="margin-bottom:8px">Statistiken</a>`}
     ${countries.length ? `<div class="section-title">Länder</div><div style="display:flex;flex-wrap:wrap;gap:8px">${countries.map(c => `<span class="chip">${geo.flag(c)} ${esc(geo.countryName(c))}</span>`).join('')}</div>` : ''}
     <div class="section-title">Reisen</div>
-    ${trips.length ? `<div class="trip-grid">${trips.map(tripCard).join('')}</div>`
+    ${catBar(trips)}
+    ${trips.length ? (trips.some(tripMatches) ? `<div class="trip-grid">${trips.filter(tripMatches).map(tripCard).join('')}</div>` : '<div class="empty"><p>Keine Reisen in dieser Kategorie.</p></div>')
       : isMe ? `<div class="empty"><div class="art">🗺️</div><h2>Steht eine Reise an?</h2><p>Das ist dein Reiseprofil. Es ist noch leer. Leg jetzt los.</p><a class="btn primary" href="#/reise/neu">+ Neue Reise</a></div>`
       : `<div class="empty"><p>Noch keine sichtbaren Reisen.</p></div>`}`;
   $('[data-menu]')?.addEventListener('click', openMenu);
+  bindCatBar();
 }
 
 async function viewMe(ctx) { me = await store.me(); await renderProfile(ctx, me, true); }
@@ -510,8 +556,17 @@ async function viewTripEdit(ctx, id) {
   if (!t) throw new Error('Reise nicht gefunden');
   if (id && !canEdit(t)) throw new Error('Nur der Besitzer kann die Reise bearbeiten');
   let vis = t.visibility;
+  let cat = t.category || '';
+  const isCustom = cat && !CATEGORIES.some(c => c[0] === cat);
   view.innerHTML = `${backBar(id ? 'Reise bearbeiten' : 'Neue Reise')}
     <div class="field"><label>Titel</label><input class="input" id="title" value="${esc(t.title)}" placeholder="z. B. Roadtrip Skandinavien" maxlength="80"></div>
+    <div class="field"><label>Art der Reise</label>
+      <div class="catpick" id="catpick">
+        ${CATEGORIES.map(([cid, e, l]) => `<button type="button" data-c="${cid}" class="${cat === cid ? 'on' : ''}">${e} ${l}</button>`).join('')}
+        <button type="button" data-c="__eigene" class="${isCustom ? 'on' : ''}">✨ Eigene …</button>
+      </div>
+      <input class="input" id="catcustom" maxlength="30" placeholder="Eigene Kategorie, z. B. Familienbesuch" value="${isCustom ? esc(cat) : ''}" ${isCustom ? '' : 'hidden'} style="margin-top:8px">
+      <div class="hint">Optional – damit kannst du deine Reisen auf der Startseite filtern.</div></div>
     <div class="field"><label>Beschreibung</label><textarea class="input" id="desc" placeholder="Worum geht's?" style="min-height:90px">${esc(t.description || '')}</textarea></div>
     <div class="row"><div class="field"><label>Start</label><input class="input" type="date" id="start" value="${esc(t.start_date || '')}"></div>
       <div class="field"><label>Ende (optional)</label><input class="input" type="date" id="end" value="${esc(t.end_date || '')}"></div></div>
@@ -520,6 +575,16 @@ async function viewTripEdit(ctx, id) {
       <div class="hint">„Mein Kreis“ = alle eingeladenen Familienmitglieder und Freunde.</div></div>
     <button class="btn primary block" id="save">${id ? 'Speichern' : 'Reise anlegen'}</button>
     ${id ? '<button class="btn danger block" id="del" style="margin-top:12px">Reise löschen</button>' : ''}`;
+  $('#catpick').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const v = b.dataset.c, wasOn = b.classList.contains('on');
+    $$('#catpick button').forEach(x => x.classList.remove('on'));
+    if (wasOn) { cat = ''; $('#catcustom').hidden = true; return; } // nochmal tippen = abwählen
+    b.classList.add('on');
+    if (v === '__eigene') { $('#catcustom').hidden = false; $('#catcustom').focus(); cat = $('#catcustom').value.trim(); }
+    else { $('#catcustom').hidden = true; cat = v; }
+  };
+  $('#catcustom').oninput = e => { cat = e.target.value.trim(); };
   const setVis = v => { vis = v; $$('#vis button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); };
   setVis(vis);
   $('#vis').onclick = e => { const b = e.target.closest('button'); if (b) setVis(b.dataset.v); };
@@ -529,7 +594,7 @@ async function viewTripEdit(ctx, id) {
     if (start && end && end < start) return toast('Ende liegt vor dem Start');
     $('#save').disabled = true;
     try {
-      const saved = await store.saveTrip({ id, title, description: $('#desc').value.trim(), start_date: start, end_date: end, visibility: vis });
+      const saved = await store.saveTrip({ id, title, category: cat || null, description: $('#desc').value.trim(), start_date: start, end_date: end, visibility: vis });
       location.replace(`#/reise/${saved.id}`);
     } catch (e) { toast(e.message); $('#save').disabled = false; }
   };
@@ -565,6 +630,7 @@ async function viewTrip(ctx, id) {
     <h1 class="trip-title">${esc(t.title)}</h1>
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px">
       <a class="chip" href="#/u/${t.owner_id}">${avatar(t.owner, 'xs')} ${esc(t.owner?.display_name)}</a>
+      ${t.category ? `<span class="chip">${catInfo(t.category).emoji} ${esc(catInfo(t.category).label)}</span>` : ''}
       ${t.start_date || t.end_date ? `<span class="chip">📅 ${esc(fmtRange(t.start_date, t.end_date))}</span>` : ''}
       ${SOCIAL ? `<span class="chip">${t.visibility === 'privat' ? '🔒 Privat' : '👨‍👩‍👧 Kreis'}</span>` : ''}
     </div>
@@ -1152,6 +1218,15 @@ async function viewStats(ctx, userId) {
     return `<div class="bar-row ${v ? '' : 'off'}"><span>${name}</span><div class="bar"><i style="width:${Math.min(100, v / tot * 100)}%"></i></div><b>${v}<small> / ${k === 'AN' ? '–' : tot}</small></b></div>`;
   }).join('');
 
+  // --- Reisearten ---
+  const catCount = {};
+  trips.forEach(t => { if (t.category) catCount[t.category] = (catCount[t.category] || 0) + 1; });
+  const catMax = Math.max(1, ...Object.values(catCount));
+  const catRows = Object.entries(catCount).sort((a, b) => b[1] - a[1]).map(([c, n]) => {
+    const i = catInfo(c);
+    return `<div class="bar-row"><span>${i.emoji} ${esc(i.label)}</span><div class="bar"><i style="width:${n / catMax * 100}%"></i></div><b>${n}</b></div>`;
+  }).join('');
+
   // --- Jahre ---
   const years = [...new Set([...Object.keys(fpByYear), ...Object.keys(kmByYear), ...Object.keys(tripsByYear)])].sort().reverse();
   const maxKm = Math.max(1, ...Object.values(kmByYear));
@@ -1196,6 +1271,7 @@ async function viewStats(ctx, userId) {
       ${SOCIAL ? `<div><b>${likes}</b><span>Likes erhalten</span></div>` : `<div><b>${trips.reduce((m, t) => Math.max(m, tripDays(t, fps)), 0)}</b><span>Tage längste Reise</span></div>`}
     </div>
     <div class="section-title">Kontinente</div><div class="card-pad">${contRows}</div>
+    ${catRows ? `<div class="section-title">Reisearten</div><div class="card-pad">${catRows}</div>` : ''}
     ${years.length ? `<div class="section-title">Jahr für Jahr</div><div class="card-pad">${yearRows}</div>` : ''}
     ${ext.length ? `<div class="section-title">Extreme</div><div class="ext">${ext.map(([l, f, ic]) => `<a href="#/footprint/${f.id}"><span>${ic} ${l}</span><b>${esc(f.place_name || f.title)} ${geo.flag(f.country_code)}</b><small>${l === 'Nördlichster' || l === 'Südlichster' ? `${Math.abs(f.lat).toFixed(2)}° ${f.lat >= 0 ? 'N' : 'S'}` : `${Math.abs(f.lng).toFixed(2)}° ${f.lng >= 0 ? 'O' : 'W'}`}</small></a>`).join('')}</div>` : ''}
     ${countryRows ? `<div class="section-title">Länder <small>${ccs.length}</small></div>${countryRows}` : ''}`;
@@ -1535,7 +1611,7 @@ async function viewDiscover(ctx) {
     $('#sections').hidden = !!q;
     if (!q) { $('#results').innerHTML = ''; return; }
     const ms = members.filter(m => m.display_name.toLowerCase().includes(q));
-    const ts = trips.filter(t => (t.title + ' ' + (t.description || '')).toLowerCase().includes(q));
+    const ts = trips.filter(t => (t.title + ' ' + (t.description || '') + ' ' + (catInfo(t.category)?.label || '')).toLowerCase().includes(q));
     const fs = fps.filter(f => (f.title + ' ' + (f.place_name || '')).toLowerCase().includes(q)).slice(0, 20);
     $('#results').innerHTML = `
       ${ms.map(m => `<a class="list-item" href="#/u/${m.id}">${avatar(m)}<span class="txt"><b>${esc(m.display_name)}</b><small>Mitglied</small></span></a>`).join('')}

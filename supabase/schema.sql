@@ -44,6 +44,7 @@ create table if not exists public.trips (
   id           uuid primary key default gen_random_uuid(),
   owner_id     uuid not null references public.profiles(id) on delete cascade,
   title        text not null,
+  category     text,
   description  text,
   start_date   date,
   end_date     date,

@@ -344,3 +344,14 @@ a.stats { color: inherit; }
 .credits { margin: 14px 0 4px; background: var(--surface); border-radius: 14px; padding: 10px 14px; font-size: 14px; }
 .credits summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 .credits ul { margin: 8px 0; padding-left: 18px; line-height: 1.6; }
+
+/* ---------- Reise-Kategorien ---------- */
+.catbar { gap: 8px; margin-bottom: 12px; }
+.catchip { flex: none; scroll-snap-align: start; border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 999px; padding: 8px 14px; font-weight: 600; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; min-height: 40px; white-space: nowrap; }
+.catchip small { color: var(--muted); font-weight: 500; font-size: 12px; }
+.catchip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.catchip.on small { color: rgba(42,26,0,.7); }
+.cat-badge { position: absolute !important; top: 10px; right: 10px; width: 34px; height: 34px; border-radius: 50%; background: rgba(0,0,0,.55); display: grid; place-items: center; font-size: 18px; z-index: 2; }
+.catpick { display: flex; flex-wrap: wrap; gap: 8px; }
+.catpick button { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 999px; padding: 8px 12px; font-size: 14px; cursor: pointer; min-height: 40px; }
+.catpick button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }

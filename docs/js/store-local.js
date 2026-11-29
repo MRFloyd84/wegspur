@@ -302,7 +302,7 @@ export function createLocalStore() {
       const old = t.id ? await get('trips', t.id) : null;
       const row = {
         ...(old || { id: uuid(), owner_id: ME, created_at: now(), cover_photo_id: null }),
-        title: t.title, description: t.description || '', start_date: t.start_date || null,
+        title: t.title, category: t.category || null, description: t.description || '', start_date: t.start_date || null,
         end_date: t.end_date || null, visibility: t.visibility || 'kreis', updated_at: now(),
       };
       await put('trips', row);

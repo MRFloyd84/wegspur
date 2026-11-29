@@ -100,7 +100,7 @@ export function createSupabaseStore(url, key) {
     },
     async saveTrip(t) {
       const row = {
-        title: t.title, description: t.description || null, start_date: t.start_date || null,
+        title: t.title, category: t.category || null, description: t.description || null, start_date: t.start_date || null,
         end_date: t.end_date || null, visibility: t.visibility || 'kreis',
       };
       const res = t.id
