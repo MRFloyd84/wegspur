@@ -17,6 +17,11 @@ const store = CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY
   ? createSupabaseStore(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY)
   : createLocalStore();
 let me = null;
+const SOCIAL = !!CONFIG.SOCIAL;              // Likes, Kommentare, Glocke, Mitglieder (Cloud-Version)
+const LOCAL = store.mode === 'local';        // Offline-Reisebegleiter
+let companions = 0;                          // Anzahl Mitreisende aus dem Abgleich
+const canEdit = row => LOCAL || row?.owner_id === me?.id;
+const editableTrips = () => store.listTrips(LOCAL ? {} : { ownerId: me.id });
 const tracker = geo.createTracker(store, st => {
   const info = document.getElementById('trk-info');
   if (info && st) info.innerHTML = `${esc(st.tripTitle)}<br>${st.points || 0} Punkte`;
@@ -37,6 +42,8 @@ const I = {
   bell: '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>',
   comment: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>',
   send: '<svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-7z"/></svg>',
+  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
+  chart: '<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
   share: '<svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>',
 };
 
@@ -107,7 +114,7 @@ function tripCard(t) {
     ${live}<div class="t">${esc(t.title)}</div><div class="s">${esc(fmtRange(t.start_date, t.end_date) || (t.owner?.display_name ?? ''))}</div></a>`;
 }
 
-function fpCard(fp, { showAuthor = true } = {}) {
+function fpCard(fp, { showAuthor = SOCIAL || companions > 0 } = {}) {
   const ph = fp.photos?.[0];
   return `<article class="fp-card">
     ${showAuthor ? `<a class="fp-head" href="#/u/${fp.owner_id}">${avatar(fp.author)}<div class="who"><b>${esc(fp.author?.display_name)}</b><small>${esc(fp.trip_title)} · ${ago(fp.taken_at)}</small></div></a>` : ''}
@@ -118,11 +125,11 @@ function fpCard(fp, { showAuthor = true } = {}) {
         ${fp.body ? `<p class="clamp">${esc(fp.body)}</p>` : ''}
       </div>
     </a>
-    <div class="fp-actions">${likeBtn(fp)}${commentLink(fp)}</div>
+    ${SOCIAL ? `<div class="fp-actions">${likeBtn(fp)}${commentLink(fp)}</div>` : '<div style="height:10px"></div>'}
   </article>`;
 }
-const commentLink = fp => `<a class="like" href="#/footprint/${fp.id}?kommentare=1">${I.comment}<span>${fp.comment_count || ''}</span></a>`;
-const likeBtn = fp => `<button class="like ${fp.liked ? 'on' : ''}" data-like="${fp.id}">${I.heart}<span>${fp.like_count || ''}</span></button>`;
+const commentLink = fp => !SOCIAL ? '' : `<a class="like" href="#/footprint/${fp.id}?kommentare=1">${I.comment}<span>${fp.comment_count || ''}</span></a>`;
+const likeBtn = fp => !SOCIAL ? '' : `<button class="like ${fp.liked ? 'on' : ''}" data-like="${fp.id}">${I.heart}<span>${fp.like_count || ''}</span></button>`;
 
 const spinner = () => { view.innerHTML = '<div class="spinner"></div>'; };
 
@@ -174,7 +181,7 @@ const routes = [
   [/^#\/start$/, viewStart, 'start'],
   [/^#\/ich$/, viewMe, 'ich'],
   [/^#\/profil$/, viewProfileEdit, 'ich'],
-  [/^#\/statistik$/, viewStats, 'ich'],
+  [/^#\/statistik$/, viewStats, SOCIAL ? 'ich' : 'statistik'],
   [/^#\/u\/([\w-]+)\/statistik$/, viewStats, 'entdecken'],
   [/^#\/u\/([\w-]+)$/, viewUser, 'entdecken'],
   [/^#\/footprint\/neu$/, viewFpEdit, 'footprint'],
@@ -186,6 +193,7 @@ const routes = [
   [/^#\/karte$/, viewMap, 'karte'],
   [/^#\/entdecken$/, viewDiscover, 'entdecken'],
   [/^#\/benachrichtigungen$/, viewNotifications, 'start'],
+  [/^#\/abgleich$/, viewSync, 'ich'],
   [/^#\/login$/, viewLogin, ''],
 ];
 
@@ -212,7 +220,8 @@ async function route() {
   window.scrollTo(0, 0);
 
   const ctx = { alive: () => token === navToken, query, onLeave: f => cleanups.push(f) };
-  try { await fn(ctx, ...params); if (path !== '#/login') refreshBadge(); }
+  if (LOCAL) companions = (await store.listMembers()).length - 1;
+  try { await fn(ctx, ...params); if (path !== '#/login' && SOCIAL) refreshBadge(); }
   catch (e) {
     console.error(e);
     if (ctx.alive()) view.innerHTML = `${backBar('Fehler')}<div class="empty"><div class="art">⚠️</div><h2>Da ging was schief</h2><p>${esc(e.message)}</p><a class="btn primary" href="#/start">Zur Startseite</a></div>`;
@@ -242,12 +251,11 @@ view.addEventListener('click', async e => {
 function openMenu() {
   const p = openSheet(`<h3>Menü</h3>
     <a class="btn ghost block" href="#/profil">Profil bearbeiten</a>
-    <button class="btn ghost block" data-export>Meine Daten exportieren (JSON)</button>
+    ${LOCAL ? '<a class="btn ghost block" href="#/abgleich">Abgleich & Sicherung</a>' : '<button class="btn ghost block" data-export>Meine Daten exportieren (JSON)</button>'}
+    <a class="btn ghost block" href="#/entdecken">Suchen</a>
     <button class="btn ghost block" data-install>App auf den Homescreen</button>
-    ${store.mode === 'cloud' ? '<button class="btn danger block" data-logout>Abmelden</button>'
-      : `<button class="btn ghost block" data-seed>Beispieldaten laden</button>
-         <button class="btn danger block" data-wipe>Alle Demo-Daten löschen</button>`}
-    <p class="hint" style="text-align:center;margin-top:14px">${esc(CONFIG.APP_NAME)} · ${store.mode === 'cloud' ? 'Cloud-Modus' : 'Demo-Modus (nur dieses Gerät)'}</p>`);
+    ${store.mode === 'cloud' ? '<button class="btn danger block" data-logout>Abmelden</button>' : ''}
+    <p class="hint" style="text-align:center;margin-top:14px">${esc(CONFIG.APP_NAME)} · ${store.mode === 'cloud' ? 'Cloud-Version' : 'Offline – Daten auf diesem Gerät'}</p>`);
   p.addEventListener('click', async e => {
     if (e.target.closest('a')) closeSheet();
     if (e.target.closest('[data-export]')) {
@@ -264,17 +272,6 @@ function openMenu() {
         <button class="btn primary block" onclick="document.getElementById('sheet').hidden=true">Alles klar</button>`);
     }
     if (e.target.closest('[data-logout]')) { await tracker.stop(); await store.signOut(); closeSheet(); location.hash = '#/login'; }
-    if (e.target.closest('[data-seed]')) {
-      closeSheet(); toast('Beispieldaten werden erzeugt …');
-      await seedDemo(store); toast('Beispieldaten geladen'); location.hash = '#/start'; route();
-    }
-    if (e.target.closest('[data-wipe]')) {
-      if (await askConfirm('Wirklich alle Demo-Daten auf diesem Gerät löschen?')) {
-        await tracker.stop();
-        indexedDB.deleteDatabase('wegspur-demo');
-        localStorage.clear(); location.hash = '#/start'; location.reload();
-      }
-    }
   });
 }
 
@@ -288,7 +285,7 @@ async function toggleTracker(presetTripId) {
     route();
     return;
   }
-  const trips = (await store.listTrips({ ownerId: me.id }));
+  const trips = await editableTrips();
   if (!trips.length) { toast('Lege zuerst eine Reise an'); location.hash = '#/reise/neu'; return; }
   const p = openSheet(`<h3>GPS-Tracker starten</h3>
     <div class="field"><label>Route aufzeichnen für</label>
@@ -340,14 +337,16 @@ async function viewLogin(ctx) {
 // ---------------------------------------------------------------------
 async function viewStart(ctx) {
   spinner();
-  const [myTrips, feed] = await Promise.all([store.listTrips({ ownerId: me.id }), store.listFootprints({ limit: 40 })]);
+  const [myTrips, feed] = await Promise.all([editableTrips(), store.listFootprints({ limit: 40 })]);
   if (!ctx.alive()) return;
   const ts = tracker.state;
   view.innerHTML = `
     <div class="topbar"><div class="logo">${LOGO}<span>Weg<b>spur</b></span></div>
-      <div style="display:flex;gap:8px"><a class="iconbtn bell" href="#/benachrichtigungen" aria-label="Benachrichtigungen">${I.bell}<span class="badge" id="bell-badge" hidden></span></a>
+      <div style="display:flex;gap:8px">${SOCIAL ? `<a class="iconbtn bell" href="#/benachrichtigungen" aria-label="Benachrichtigungen">${I.bell}<span class="badge" id="bell-badge" hidden></span></a>`
+        : `<a class="iconbtn" href="#/entdecken" aria-label="Suchen">${I.search}</a>`}
       <button class="iconbtn" data-menu>${I.menu}</button></div></div>
-    ${store.mode === 'demo' ? `<div class="banner">Demo-Modus: Alles bleibt nur auf diesem Gerät. Für Familie & Freunde trägst du deine Supabase-Daten in <code>config.js</code> ein.${myTrips.length ? '' : ' <a href="#" data-seed style="color:var(--accent);font-weight:700">Beispieldaten laden</a>'}</div>` : ''}
+    ${installBanner()}
+    ${LOCAL ? syncBar() : ''}
     <div class="section-title">Aktuelle & meine Reisen</div>
     <div class="hscroll">
       <div class="hcard small">
@@ -358,12 +357,14 @@ async function viewStart(ctx) {
       <a class="hcard" href="#/reise/neu"><div class="big">+</div><div>Neue Reise</div></a>
       ${myTrips.map(tripCard).join('')}
     </div>
-    <div class="section-title">Feed</div>
+    <div class="section-title">${SOCIAL ? 'Feed' : 'Tagebuch'}</div>
     ${feed.length ? feed.map(f => fpCard(f)).join('')
-      : `<div class="empty"><div class="art">🧭</div><h2>Noch keine Footprints</h2><p>Hier erscheinen die Reise-Momente von dir und deinem Kreis.</p><a class="btn primary" href="#/footprint/neu">+ Footprint posten</a></div>`}`;
+      : `<div class="empty"><div class="art">🧭</div><h2>Noch keine Footprints</h2><p>${SOCIAL ? 'Hier erscheinen die Reise-Momente von dir und deinem Kreis.' : 'Hier sammelt sich dein Reisetagebuch – Fotos, Gedanken und Orte, auch ohne Internet.'}</p><a class="btn primary" href="#/footprint/neu">+ Footprint posten</a>
+        ${LOCAL && !myTrips.length ? '<p class="hint" style="margin-top:14px"><a href="#" data-seed style="color:var(--accent);font-weight:700">Beispieldaten laden</a> zum Ausprobieren</p>' : ''}</div>`}`;
+  bindSyncBar();
   $('[data-menu]').onclick = openMenu;
   $('[data-tracker]').onclick = () => toggleTracker();
-  $('[data-seed]')?.addEventListener('click', async e => { e.preventDefault(); toast('Beispieldaten werden erzeugt …'); await seedDemo(store); route(); });
+  $('[data-seed]')?.addEventListener('click', async e => { e.preventDefault(); toast('Beispieldaten werden erzeugt …'); await seedDemo(store, { social: SOCIAL }); route(); });
 }
 
 // ---------------------------------------------------------------------
@@ -383,7 +384,8 @@ async function profileStats(trips, fps) {
 
 async function renderProfile(ctx, profile, isMe) {
   spinner();
-  const [trips, fps] = await Promise.all([store.listTrips({ ownerId: profile.id }), store.listFootprints({ ownerId: profile.id })]);
+  const q = isMe && LOCAL ? {} : { ownerId: profile.id };
+  const [trips, fps] = await Promise.all([store.listTrips(q), store.listFootprints(q)]);
   const { countries, km } = await profileStats(trips, fps);
   if (!ctx.alive()) return;
   view.innerHTML = `
@@ -396,7 +398,8 @@ async function renderProfile(ctx, profile, isMe) {
       <div><b>${fps.length}</b><span>Footprints</span></div>
       <div><b>${Math.round(km).toLocaleString('de-DE')}</b><span>km</span></div>
     </a>
-    ${isMe ? `<div class="row" style="margin-bottom:8px;align-items:center"><a class="btn primary" href="#/reise/neu">+ Neue Reise</a><a class="btn" href="#/statistik">Statistiken</a><a class="iconbtn" href="#/profil" aria-label="Profil bearbeiten" style="flex:none">✎</a></div>`
+    ${isMe ? `<div class="row" style="margin-bottom:8px;align-items:center"><a class="btn primary" href="#/reise/neu">+ Neue Reise</a><a class="btn" href="#/statistik">Statistiken</a><a class="iconbtn" href="#/profil" aria-label="Profil bearbeiten" style="flex:none">✎</a></div>
+      ${LOCAL ? '<a class="btn ghost block" href="#/abgleich" style="margin-bottom:8px">⇅ Abgleich & Sicherung</a>' : ''}`
       : `<a class="btn block" href="#/u/${profile.id}/statistik" style="margin-bottom:8px">Statistiken</a>`}
     ${countries.length ? `<div class="section-title">Länder</div><div style="display:flex;flex-wrap:wrap;gap:8px">${countries.map(c => `<span class="chip">${geo.flag(c)} ${esc(geo.countryName(c))}</span>`).join('')}</div>` : ''}
     <div class="section-title">Reisen</div>
@@ -443,14 +446,14 @@ async function viewProfileEdit(ctx) {
 async function viewTripEdit(ctx, id) {
   const t = id ? await store.getTrip(id) : { title: '', description: '', start_date: today(), end_date: '', visibility: 'kreis' };
   if (!t) throw new Error('Reise nicht gefunden');
-  if (id && t.owner_id !== me.id) throw new Error('Nur der Besitzer kann die Reise bearbeiten');
+  if (id && !canEdit(t)) throw new Error('Nur der Besitzer kann die Reise bearbeiten');
   let vis = t.visibility;
   view.innerHTML = `${backBar(id ? 'Reise bearbeiten' : 'Neue Reise')}
     <div class="field"><label>Titel</label><input class="input" id="title" value="${esc(t.title)}" placeholder="z. B. Roadtrip Skandinavien" maxlength="80"></div>
     <div class="field"><label>Beschreibung</label><textarea class="input" id="desc" placeholder="Worum geht's?" style="min-height:90px">${esc(t.description || '')}</textarea></div>
     <div class="row"><div class="field"><label>Start</label><input class="input" type="date" id="start" value="${esc(t.start_date || '')}"></div>
       <div class="field"><label>Ende (optional)</label><input class="input" type="date" id="end" value="${esc(t.end_date || '')}"></div></div>
-    <div class="field"><label>Wer darf die Reise sehen?</label>
+    <div class="field" ${SOCIAL ? '' : 'hidden'}><label>Wer darf die Reise sehen?</label>
       <div class="seg" id="vis"><button data-v="kreis">👨‍👩‍👧 Mein Kreis</button><button data-v="privat">🔒 Nur ich</button></div>
       <div class="hint">„Mein Kreis“ = alle eingeladenen Familienmitglieder und Freunde.</div></div>
     <button class="btn primary block" id="save">${id ? 'Speichern' : 'Reise anlegen'}</button>
@@ -491,7 +494,7 @@ async function viewTrip(ctx, id) {
   const first = t.start_date || asc[0]?.taken_at?.slice(0, 10);
   const last = t.end_date || (asc.length ? asc[asc.length - 1].taken_at.slice(0, 10) : first);
   const days = first ? Math.max(1, Math.round((Date.parse(last) - Date.parse(first)) / 86400000) + 1) : 0;
-  const isOwner = t.owner_id === me.id;
+  const isOwner = canEdit(t);
   const live = tracker.state?.tripId === id;
 
   view.innerHTML = `
@@ -501,7 +504,7 @@ async function viewTrip(ctx, id) {
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px">
       <a class="chip" href="#/u/${t.owner_id}">${avatar(t.owner, 'xs')} ${esc(t.owner?.display_name)}</a>
       ${t.start_date || t.end_date ? `<span class="chip">📅 ${esc(fmtRange(t.start_date, t.end_date))}</span>` : ''}
-      <span class="chip">${t.visibility === 'privat' ? '🔒 Privat' : '👨‍👩‍👧 Kreis'}</span>
+      ${SOCIAL ? `<span class="chip">${t.visibility === 'privat' ? '🔒 Privat' : '👨‍👩‍👧 Kreis'}</span>` : ''}
       ${live ? `<span class="chip live">● Tracker aktiv · ${tracker.state.points || 0} Punkte</span>` : ''}
     </div>
     ${t.description ? `<p style="color:#d8d6d0;line-height:1.5;white-space:pre-line">${esc(t.description)}</p>` : ''}
@@ -520,10 +523,10 @@ async function viewTrip(ctx, id) {
   $('[data-more]')?.addEventListener('click', () => {
     const p = openSheet(`<h3>${esc(t.title)}</h3>
       <a class="btn ghost block" href="#/reise/${id}/bearbeiten">Reise bearbeiten</a>
-      <button class="btn ghost block" data-share>Link teilen</button>
+      ${SOCIAL ? '<button class="btn ghost block" data-share>Link teilen</button>' : ''}
       <button class="btn danger block" data-del>Reise löschen</button>`);
     $('a', p).onclick = closeSheet;
-    $('[data-share]', p).onclick = async () => {
+    if ($('[data-share]', p)) $('[data-share]', p).onclick = async () => {
       closeSheet();
       const url = location.href;
       if (navigator.share) navigator.share({ title: t.title, url }).catch(() => {});
@@ -565,7 +568,7 @@ async function viewFp(ctx, id) {
   const f = await store.getFootprint(id);
   if (!f) throw new Error('Footprint nicht gefunden');
   if (!ctx.alive()) return;
-  const isOwner = f.owner_id === me.id;
+  const isOwner = canEdit(f);
   const bar = `<div class="bar"><button class="iconbtn" data-back>${I.back}</button>${isOwner ? `<button class="iconbtn" data-more>${I.dots}</button>` : ''}</div>`;
   view.innerHTML = `
     ${f.photos.length ? `<div class="gallery-wrap">${bar}<div class="gallery" id="gal">${f.photos.map(p => `<img src="${p.url}" alt="" loading="lazy">`).join('')}</div>
@@ -575,16 +578,16 @@ async function viewFp(ctx, id) {
     <h1 style="font-size:26px;margin:6px 0">${esc(f.title)}</h1>
     <div class="meta" style="margin-bottom:10px"><span>${placeLine(f)}</span><a href="#/reise/${f.trip_id}" style="color:var(--accent)">🧳 ${esc(f.trip_title)}</a></div>
     ${f.body ? `<p style="line-height:1.55;white-space:pre-line;color:#e4e2dc">${esc(f.body)}</p>` : ''}
-    <div class="fp-actions" style="padding:6px 0 10px">${likeBtn(f)}${commentLink(f)}</div>
-    ${f.lat != null ? '<div class="minimap" id="fpmap"></div>' : ''}
-    <div class="section-title" id="kommentare">Kommentare <small id="ccount"></small></div>
+    ${SOCIAL ? `<div class="fp-actions" style="padding:6px 0 10px">${likeBtn(f)}${commentLink(f)}</div>` : ''}
+    ${f.lat != null ? '<div class="minimap" id="fpmap" style="margin-top:12px"></div>' : ''}
+    ${SOCIAL ? `<div class="section-title" id="kommentare">Kommentare <small id="ccount"></small></div>
     <div id="comments"><div class="spinner" style="margin:10px auto"></div></div>
     <form class="comment-form" id="cform">
       ${avatar(me)}
       <textarea class="input" id="ctext" rows="1" maxlength="2000" placeholder="Kommentar schreiben …" enterkeyhint="send"></textarea>
       <button class="iconbtn" type="submit" aria-label="Senden" style="background:var(--accent);color:var(--accent-ink)">${I.send}</button>
-    </form>`;
-  setupComments(ctx, f);
+    </form>` : ''}`;
+  if (SOCIAL) setupComments(ctx, f);
 
   const gal = $('#gal');
   if (gal && $('#gcount')) gal.addEventListener('scroll', () => { $('#gcount').textContent = `${Math.round(gal.scrollLeft / gal.clientWidth) + 1} / ${f.photos.length}`; }, { passive: true });
@@ -606,6 +609,208 @@ async function viewFp(ctx, id) {
     map.setView([f.lat, f.lng], 11);
     L.marker([f.lat, f.lng], { icon: photoPin(f, 'sm') }).addTo(map);
   }
+}
+
+// ---------------------------------------------------------------------
+//  Abgleich & Sicherung (Offline-Version) – wie bei Reiseatelier:
+//  Datei im geteilten iCloud-Drive-Ordner speichern bzw. laden
+// ---------------------------------------------------------------------
+const SYNC_FILE = 'wegspur-abgleich.json';
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const inFrame = (() => { try { return window.top !== window; } catch { return true; } })();
+const agoOrNever = iso => iso ? ago(iso) : 'noch nie';
+const fmtSize = b => b > 1048576 ? `${(b / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+
+function installBanner() {
+  let dismissed = false; try { dismissed = sessionStorage.getItem('wegspur.installHint') === '1'; } catch {}
+  if (!LOCAL || !isIOS || standalone() || inFrame || dismissed) return '';
+  return `<div class="banner" id="install-banner"><b>Wichtig:</b> Füge Wegspur über Teilen → „Zum Home-Bildschirm“ hinzu. In Safari darf das iPhone die Daten sonst nach einigen Tagen ohne Nutzung löschen.
+    <button class="btn ghost" data-dismiss-install style="min-height:32px;padding:4px 12px;margin-top:8px;font-size:13px">Verstanden</button></div>`;
+}
+
+function syncBar(force = false) {
+  const st = store.sync.status(), dirty = store.sync.dirty();
+  const used = companions > 0 || st.saved || st.loaded;
+  if (!force && !used) {
+    return '';
+  }
+  return `<div class="syncbar ${dirty ? 'dirty' : ''}" data-syncbar>
+    <div class="st">${dirty ? '<b>Ungespeicherte Änderungen</b> · ' : ''}Abgleich: geladen <b>${agoOrNever(st.loaded)}</b> · gespeichert <b>${agoOrNever(st.saved)}</b></div>
+    <div class="row"><button class="btn" data-sync="load">⤓ Laden</button><button class="btn ${dirty ? 'primary' : ''}" data-sync="save">⤒ Speichern</button></div>
+  </div>`;
+}
+
+function bindSyncBar() {
+  $('[data-dismiss-install]')?.addEventListener('click', () => { try { sessionStorage.setItem('wegspur.installHint', '1'); } catch {} $('#install-banner')?.remove(); });
+}
+
+// Datei an den Nutzer geben: iPhone/Android → Teilen-Menü („In Dateien sichern“), sonst Download
+async function saveFile(filename, blob) {
+  const file = new File([blob], filename, { type: 'application/json' });
+  const mobile = isIOS || /Android/i.test(navigator.userAgent);
+  if (mobile && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: filename }); return true; }
+    catch (e) {
+      if (e?.name === 'AbortError') return false;
+      if (e?.name === 'NotAllowedError') {
+        // Vorbereitung hat zu lange gedauert – einmal erneut antippen lassen
+        const go = await new Promise(resolve => {
+          const pnl = openSheet(`<h3>Datei ist bereit</h3><p class="hint">„${esc(filename)}“ (${fmtSize(blob.size)}). Im Teilen-Menü „In Dateien sichern“ wählen.</p>
+            <button class="btn primary block" data-ok>Jetzt sichern</button><button class="btn ghost block" data-no>Abbrechen</button>`);
+          $('[data-ok]', pnl).onclick = () => { closeSheet(); resolve(true); };
+          $('[data-no]', pnl).onclick = () => { closeSheet(); resolve(false); };
+        });
+        if (!go) return false;
+        try { await navigator.share({ files: [file], title: filename }); return true; }
+        catch (e2) { if (e2?.name === 'AbortError') return false; }
+      }
+    }
+  }
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return true;
+}
+
+let syncBusy = false;
+async function syncSave(filename = SYNC_FILE) {
+  if (syncBusy) return; syncBusy = true;
+  try {
+    toast('Datei wird erstellt …', 6000);
+    const data = await store.sync.buildFile();
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const ok = await saveFile(filename, blob);
+    if (ok && filename === SYNC_FILE) {
+      store.sync.markSaved();
+      toast(`Abgleich-Datei erstellt (${data.footprints.length} Footprints, ${data.photos.length} Fotos, ${fmtSize(blob.size)}). In den geteilten Ordner legen und „Ersetzen“ wählen.`, 6000);
+    } else if (ok) toast('Sicherung erstellt');
+  } catch (e) { toast('Speichern fehlgeschlagen: ' + e.message, 5000); }
+  finally { syncBusy = false; refreshSyncBar(); }
+}
+
+function pickFile() {
+  return new Promise(resolve => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.json,application/json';
+    inp.onchange = () => resolve(inp.files[0] || null);
+    inp.click();
+  });
+}
+async function readJsonFile(file) {
+  if (file.size > 500 * 1024 * 1024) throw new Error('Datei ist zu groß.');
+  try { return JSON.parse(await file.text()); } catch { throw new Error('Datei ist beschädigt oder keine Wegspur-Datei.'); }
+}
+
+async function syncLoad() {
+  if (syncBusy) return;
+  const file = await pickFile(); if (!file) return;
+  syncBusy = true;
+  try {
+    toast('Datei wird geprüft …');
+    const pl = await store.sync.plan(await readJsonFile(file));
+    if (!pl.anything) { toast('Alles schon auf dem gleichen Stand – nichts zu übernehmen.'); store.sync.markLoaded?.(); return; }
+    const n = pl.n, pl2 = (k, a, b) => `${k} ${k === 1 ? a : b}`;
+    const lines = [
+      n.tripNew && pl2(n.tripNew, 'neue Reise', 'neue Reisen'), n.tripUpd && pl2(n.tripUpd, 'geänderte Reise', 'geänderte Reisen'), n.tripDel && pl2(n.tripDel, 'gelöschte Reise', 'gelöschte Reisen'),
+      n.fpNew && pl2(n.fpNew, 'neuer Footprint', 'neue Footprints'), n.fpUpd && pl2(n.fpUpd, 'geänderter Footprint', 'geänderte Footprints'), n.fpDel && pl2(n.fpDel, 'gelöschter Footprint', 'gelöschte Footprints'),
+      n.photoNew && pl2(n.photoNew, 'neues Foto', 'neue Fotos'), n.photoDel && pl2(n.photoDel, 'gelöschtes Foto', 'gelöschte Fotos'),
+      n.trackNew && `${n.trackNew} Routenpunkte`, n.commentNew && pl2(n.commentNew, 'Kommentar', 'Kommentare'),
+    ].filter(Boolean);
+    const ok = await new Promise(resolve => {
+      const pnl = openSheet(`<h3>Abgleich übernehmen?</h3>
+        <p class="hint">Datei vom ${esc(fmtDateTime(pl.exportedAt))}${pl.fromName ? ` von <b>${esc(pl.fromName)}</b>` : ''}${pl.sameDevice ? ' (von diesem Gerät)' : ''}.</p>
+        <ul class="planlist">${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>
+        <p class="hint">Wurde derselbe Eintrag auf beiden Geräten geändert, gewinnt die neuere Änderung. Vorher wird automatisch eine Sicherheitskopie angelegt.</p>
+        <button class="btn primary block" data-ok>Abgleichen</button><button class="btn ghost block" data-no>Abbrechen</button>`);
+      $('[data-ok]', pnl).onclick = () => { closeSheet(); resolve(true); };
+      $('[data-no]', pnl).onclick = () => { closeSheet(); resolve(false); };
+    });
+    if (!ok) return;
+    toast('Abgleich läuft …', 6000);
+    await store.sync.apply(pl);
+    toast('Abgleich abgeschlossen – vorheriger Stand gesichert.');
+    route();
+  } catch (e) { toast('Abgleich fehlgeschlagen: ' + e.message, 5000); }
+  finally { syncBusy = false; refreshSyncBar(); }
+}
+
+function refreshSyncBar() {
+  const bar = $('[data-syncbar]');
+  if (!bar) return;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = syncBar(bar.closest('#sync-status') !== null);
+  if (tmp.firstElementChild) bar.replaceWith(tmp.firstElementChild);
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-sync]');
+  if (!b) return;
+  if (b.dataset.sync === 'save') syncSave();
+  if (b.dataset.sync === 'load') syncLoad();
+});
+window.addEventListener('wegspur-sync', refreshSyncBar);
+
+async function viewSync(ctx) {
+  if (!LOCAL) { location.replace('#/ich'); return; }
+  const [members, backups] = await Promise.all([store.listMembers(), store.sync.listBackups()]);
+  if (!ctx.alive()) return;
+  const others = members.filter(m => m.id !== me.id);
+  view.innerHTML = `${backBar('Abgleich & Sicherung')}
+    <div id="sync-status">${syncBar(true)}</div>
+    ${inFrame ? '<div class="banner">In der Claude-Vorschau kann der Browser keine Dateien speichern. Auf der eigenen Seite (GitHub Pages) funktioniert es.</div>' : ''}
+
+    <div class="section-title">Dein Name</div>
+    <div class="row" style="align-items:center"><input class="input" id="myname" value="${esc(me.display_name)}" maxlength="60"><button class="btn" id="savename" style="flex:none">Speichern</button></div>
+    <p class="hint">So sehen dich deine Mitreisenden bei deinen Footprints.</p>
+
+    ${others.length ? `<div class="section-title">Mitreisende <small>${others.length}</small></div>
+      ${others.map(m => `<a class="list-item" href="#/u/${m.id}">${avatar(m)}<span class="txt"><b>${esc(m.display_name)}</b><small>über den Abgleich verbunden</small></span></a>`).join('')}` : ''}
+
+    <div class="section-title">So funktioniert der Abgleich</div>
+    <div class="card-pad steps">
+      <p><b>1. Einmalig:</b> In der Dateien-App in iCloud Drive einen Ordner „Wegspur“ anlegen → lange drücken → Teilen → Person hinzufügen, Berechtigung „Kann Änderungen vornehmen“.</p>
+      <p><b>2. Bevor du etwas einträgst:</b> „Laden“ tippen und <code>${SYNC_FILE}</code> aus dem Ordner wählen.</p>
+      <p><b>3. Danach:</b> „Speichern“ tippen → „In Dateien sichern“ → Ordner „Wegspur“ → „Ersetzen“.</p>
+      <p class="hint">Neue Einträge von beiden Seiten werden zusammengeführt. Wurde derselbe Eintrag auf beiden Geräten geändert, gewinnt die neuere Änderung. Vor jedem Laden legt Wegspur eine Sicherheitskopie an. Ganz allein unterwegs? Dann ist die Datei einfach deine Sicherung.</p>
+    </div>
+
+    <div class="section-title">Sicherung</div>
+    <div class="row"><button class="btn" id="backup">Sicherung speichern</button><button class="btn" id="restore">Wiederherstellen</button></div>
+    <p class="hint">„Wiederherstellen“ ersetzt alle Daten auf diesem Gerät durch die gewählte Datei – praktisch für ein neues Handy. Zum Zusammenführen nimm „Laden“.</p>
+
+    ${backups.length ? `<div class="section-title">Automatische Sicherheitskopien</div>
+      ${backups.map(b => `<div class="list-item"><span class="thumb">🗂️</span><span class="txt"><b>${esc(fmtDateTime(b.created_at))}</b><small>${esc(b.reason)} · ${b.trips} Reisen · ${b.footprints} Footprints · ${fmtSize(b.size)}</small></span>
+        <button class="btn ghost" data-restore-backup="${b.id}" style="flex:none;min-height:38px;padding:6px 12px;font-size:14px">Zurück</button></div>`).join('')}` : ''}
+
+    <div class="section-title">Weiteres</div>
+    <button class="btn ghost block" id="seed">Beispieldaten laden</button>
+    <button class="btn danger block" id="wipe" style="margin-top:10px">Alle Daten auf diesem Gerät löschen</button>
+    <p class="hint" style="margin-top:14px">Alles bleibt auf diesem Gerät, es gibt keinen Server. Karten, die du einmal angesehen hast, sind auch offline verfügbar.</p>`;
+
+  $('#savename').onclick = async () => {
+    const name = $('#myname').value.trim(); if (!name) return toast('Name fehlt');
+    me = await store.updateProfile({ display_name: name, bio: me.bio || '' }); toast('Name gespeichert');
+  };
+  $('#backup').onclick = () => syncSave(`wegspur-sicherung-${today()}.json`);
+  $('#restore').onclick = async () => {
+    const file = await pickFile(); if (!file) return;
+    try {
+      const data = await readJsonFile(file);
+      const trips = data.trips?.length ?? 0, fps = data.footprints?.length ?? 0;
+      if (!(await askConfirm(`Alle Daten auf diesem Gerät durch die Sicherung ersetzen (${trips} Reisen, ${fps} Footprints)?`, 'Ersetzen'))) return;
+      toast('Wird wiederhergestellt …', 6000);
+      await store.sync.replaceAll(data); toast('Wiederhergestellt'); route();
+    } catch (e) { toast(e.message, 5000); }
+  };
+  view.querySelectorAll('[data-restore-backup]').forEach(b => b.onclick = async () => {
+    if (!(await askConfirm('Zu diesem Stand zurückkehren? Der aktuelle Stand wird vorher ebenfalls gesichert.', 'Zurückkehren'))) return;
+    try { await store.sync.restoreBackup(b.dataset.restoreBackup); toast('Stand wiederhergestellt'); route(); } catch (e) { toast(e.message); }
+  });
+  $('#seed').onclick = async () => { toast('Beispieldaten werden erzeugt …'); await seedDemo(store, { social: SOCIAL }); toast('Beispieldaten geladen'); location.hash = '#/start'; };
+  $('#wipe').onclick = async () => {
+    if (!(await askConfirm('Wirklich alle Reisen, Footprints, Fotos und Routen auf diesem Gerät löschen? (Eine Sicherheitskopie bleibt hier erhalten.)'))) return;
+    await tracker.stop(); await store.sync.wipe(); toast('Alle Daten gelöscht'); location.hash = '#/start';
+  };
 }
 
 // ---------------------------------------------------------------------
@@ -651,7 +856,7 @@ async function viewStats(ctx, userId) {
   if (!profile) throw new Error('Mitglied nicht gefunden');
   const isMe = profile.id === me.id;
   const [{ TOPO, COUNTRIES }, trips, fps] = await Promise.all([
-    import('./world-data.js'), store.listTrips({ ownerId: profile.id }), store.listFootprints({ ownerId: profile.id }),
+    import('./world-data.js'), store.listTrips(isMe && LOCAL ? {} : { ownerId: profile.id }), store.listFootprints(isMe && LOCAL ? {} : { ownerId: profile.id }),
   ]);
   const tracks = {};
   for (const t of trips) tracks[t.id] = await store.getTrack(t.id);
@@ -735,7 +940,7 @@ async function viewStats(ctx, userId) {
       <div><b>${fps.length}</b><span>Footprints</span></div>
       <div><b>${photos}</b><span>Fotos</span></div>
       <div><b>${places}</b><span>Orte</span></div>
-      <div><b>${likes}</b><span>Likes erhalten</span></div>
+      ${SOCIAL ? `<div><b>${likes}</b><span>Likes erhalten</span></div>` : `<div><b>${trips.reduce((m, t) => Math.max(m, tripDays(t, fps)), 0)}</b><span>Tage längste Reise</span></div>`}
     </div>
     <div class="section-title">Kontinente</div><div class="card-pad">${contRows}</div>
     ${years.length ? `<div class="section-title">Jahr für Jahr</div><div class="card-pad">${yearRows}</div>` : ''}
@@ -847,7 +1052,7 @@ async function viewNotifications(ctx) {
 //  Ansicht: Footprint posten / bearbeiten
 // ---------------------------------------------------------------------
 async function viewFpEdit(ctx, id) {
-  const trips = await store.listTrips({ ownerId: me.id });
+  const trips = await editableTrips();
   if (!ctx.alive()) return;
 
   if (!id && !trips.length) {
@@ -863,7 +1068,7 @@ async function viewFpEdit(ctx, id) {
 
   const existing = id ? await store.getFootprint(id) : null;
   if (id && !existing) throw new Error('Footprint nicht gefunden');
-  if (existing && existing.owner_id !== me.id) throw new Error('Nur der Autor kann bearbeiten');
+  if (existing && !canEdit(existing)) throw new Error('Nur der Autor kann bearbeiten');
 
   const presetTrip = existing?.trip_id || ctx.query.get('reise') || tracker.state?.tripId || trips[0].id;
   const st = {
@@ -1061,12 +1266,12 @@ async function viewDiscover(ctx) {
     <div class="searchbox" style="margin-bottom:6px"><input id="q" placeholder="Personen & Reisen suchen" type="search"></div>
     <div id="results"></div>
     <div id="sections">
-      <h1 style="font-size:30px;margin:18px 0 0">Entdecken</h1>
+      <h1 style="font-size:30px;margin:18px 0 0">${SOCIAL ? 'Entdecken' : 'Suchen & Stöbern'}</h1>
       ${onTheRoad.length ? `<div class="section-title">Aktuell unterwegs</div><div class="hscroll">${onTheRoad.map(tripCard).join('')}</div>` : ''}
-      <div class="section-title">Mein Kreis <small>${members.length} Mitglied${members.length === 1 ? '' : 'er'}</small></div>
-      <div class="hscroll">${members.map(m => `<a class="member" href="#/u/${m.id}">${avatar(m, 'lg')}<b>${esc(m.display_name)}</b><small>${countByOwner[m.id] || 0} Reise${countByOwner[m.id] === 1 ? '' : 'n'}</small></a>`).join('')}</div>
+      ${!SOCIAL && members.length < 2 ? '' : `<div class="section-title">${SOCIAL ? 'Mein Kreis' : 'Mitreisende'} <small>${members.length} Mitglied${members.length === 1 ? '' : 'er'}</small></div>
+      <div class="hscroll">${members.map(m => `<a class="member" href="#/u/${m.id}">${avatar(m, 'lg')}<b>${esc(m.display_name)}</b><small>${countByOwner[m.id] || 0} Reise${countByOwner[m.id] === 1 ? '' : 'n'}</small></a>`).join('')}</div>`}
       ${store.mode === 'cloud' ? '<p class="hint">Neue Mitglieder lädst du im Supabase-Dashboard unter Authentication → Users → „Invite user“ ein.</p>' : ''}
-      ${Object.keys(countries).length ? `<div class="section-title">Länder im Kreis</div><div style="display:flex;flex-wrap:wrap;gap:8px">${Object.entries(countries).sort((a, b) => b[1] - a[1]).map(([c, n]) => `<span class="chip">${geo.flag(c)} ${esc(geo.countryName(c))} · ${n}</span>`).join('')}</div>` : ''}
+      ${Object.keys(countries).length ? `<div class="section-title">${SOCIAL ? 'Länder im Kreis' : 'Länder'}</div><div style="display:flex;flex-wrap:wrap;gap:8px">${Object.entries(countries).sort((a, b) => b[1] - a[1]).map(([c, n]) => `<span class="chip">${geo.flag(c)} ${esc(geo.countryName(c))} · ${n}</span>`).join('')}</div>` : ''}
       <div class="section-title">Alle Reisen</div>
       ${trips.length ? `<div class="trip-grid">${trips.map(tripCard).join('')}</div>` : '<div class="empty"><p>Noch keine Reisen im Kreis.</p></div>'}
     </div>`;
@@ -1099,13 +1304,20 @@ async function viewDiscover(ctx) {
     view.innerHTML = `<div class="empty"><div class="art">⚠️</div><h2>Start fehlgeschlagen</h2><p>${esc(e.message)}</p></div>`;
     return;
   }
+  if (!SOCIAL) {
+    const t = $('#tabs a[data-tab="entdecken"]');
+    t.href = '#/statistik'; t.dataset.tab = 'statistik';
+    t.innerHTML = `${I.chart}<span>Statistik</span>`;
+  }
   window.addEventListener('hashchange', async () => {
     if (!me && (await store.session())) me = await store.me();
     route();
   });
   if (!location.hash) location.replace('#/start');
   route();
-  setInterval(() => { if (document.visibilityState === 'visible' && me) refreshBadge(); }, 60000);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me) refreshBadge(); });
+  if (SOCIAL) {
+    setInterval(() => { if (document.visibilityState === 'visible' && me) refreshBadge(); }, 60000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me) refreshBadge(); });
+  } else setInterval(refreshSyncBar, 60000);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

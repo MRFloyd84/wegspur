@@ -1,5 +1,7 @@
-// Wegspur Service Worker: App-Dateien offline verfügbar, Daten/Karten immer frisch aus dem Netz
-const CACHE = 'wegspur-v3';
+// Wegspur Service Worker: App-Dateien und angesehene Kartenkacheln offline verfügbar
+const CACHE = 'wegspur-v4';
+const TILES = 'wegspur-tiles-v1';
+const MAX_TILES = 4000; // ca. 60–100 MB Kartenkacheln für unterwegs
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/config.js', 'js/geo.js', 'js/store-local.js', 'js/store-supabase.js', 'js/demo-seed.js', 'js/world-data.js',
@@ -8,11 +10,27 @@ const SHELL = [
 ];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== TILES).map(k => caches.delete(k)))));
   self.clients.claim();
 });
+async function trimTiles() {
+  const c = await caches.open(TILES), keys = await c.keys();
+  for (const k of keys.slice(0, Math.max(0, keys.length - MAX_TILES))) await c.delete(k);
+}
+const isTile = h => h.endsWith('basemaps.cartocdn.com') || h === 'server.arcgisonline.com';
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
+  // Kartenkacheln: einmal angesehen = offline verfügbar
+  if (e.request.method === 'GET' && isTile(url.hostname)) {
+    e.respondWith(caches.open(TILES).then(async c => {
+      const hit = await c.match(e.request);
+      if (hit) return hit;
+      const r = await fetch(e.request);
+      if (r.ok || r.type === 'opaque') { c.put(e.request, r.clone()); trimTiles(); }
+      return r;
+    }));
+    return;
+  }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // Supabase, Karten, Nominatim: direkt
   // Network-first für eigene Dateien, Cache als Offline-Fallback
   e.respondWith(

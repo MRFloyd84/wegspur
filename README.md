@@ -1,73 +1,55 @@
-# Wegspur – Reisetagebuch für Familie & Freunde
+# Wegspur – dein persönlicher Reisebegleiter
 
-Eine installierbare Web-App (PWA) im Stil von FindPenguins: Reisen anlegen, Footprints mit Fotos und Ort posten, GPS-Route aufzeichnen, alles auf der Karte sehen – geteilt in einem geschlossenen Kreis.
+Ein Reisetagebuch im Stil von FindPenguins, das **offline** funktioniert: Reisen anlegen, Footprints mit Fotos und Ort festhalten, die Route per GPS aufzeichnen, alles auf der Karte und in Statistiken sehen. Es gibt keinen Server und kein Konto, alles bleibt auf deinem Gerät.
+Mit Mitreisenden gleichst du über **eine Datei in einem geteilten iCloud-Drive-Ordner** ab, genauso wie bei Reiseatelier.
 
-## Was drin ist (Version 1 – Kern)
+**App:** https://mrfloyd84.github.io/wegspur/ (nach Aktivierung von GitHub Pages, siehe unten)
 
-| Bereich | Funktionen |
+## Funktionen
+
+| Bereich | Was drin ist |
 |---|---|
-| **Start** | Tracker-Schalter, „Neue Reise“, eigene Reisen als Karten, Feed aller Footprints im Kreis, Likes, Kommentar-Zähler, Glocke mit Zähler |
-| **Benachrichtigungen** | Likes, Kommentare, Antworten in einer Diskussion, neue Footprints aus dem Kreis; „Neu“/„Früher“, Zähler auch am Start-Tab und (wo unterstützt) am App-Icon |
-| **Statistiken** | Weltkarte mit besuchten Ländern und Footprint-Punkten, Länder / % der Welt / Kontinente, km, „× um die Erde“, Reisetage, Fotos, Orte, Likes, Jahr für Jahr, Extrempunkte, Länderliste |
-| **Kommentare** | Unter jedem Footprint; eigene löschen, unter eigenen Footprints auch fremde löschen |
-| **Ich** | Profil mit Foto, Statistik (Reisen, Länder, Footprints, km), Länderliste, Reise-Raster |
-| **Footprint (+)** | Mehrere Fotos (werden verkleinert), Ort & Zeit automatisch aus Foto-EXIF, sonst aktueller Standort, Ortssuche, Pin auf Karte verschiebbar, „Doch zuvor …“-Bildschirm ohne Reise |
-| **Karte** | Alle Footprints als Foto-Pins mit Gruppierung, „In meiner Nähe“, Liste nach Entfernung, Karte/Satellit |
-| **Entdecken** | Suche nach Personen/Reisen/Footprints, „Aktuell unterwegs“, Mitglieder, Länder im Kreis |
-| **Reise** | Titelbild, Statistik, Karte mit GPS-Route, Zeitleiste, Sichtbarkeit Kreis/Privat, Bearbeiten/Löschen |
-| **Sonstiges** | Login per E-Mail-Code (nur Eingeladene), JSON-Export, offline startbar, Demo-Modus |
+| **Start** | GPS-Tracker-Schalter, „Neue Reise“, Reisen als Karten, Tagebuch aller Footprints, Abgleich-Leiste |
+| **Footprint (+)** | Mehrere Fotos (werden verkleinert), Ort und Zeit automatisch aus den Foto-Daten, sonst aktueller Standort, Ortssuche, Pin auf der Karte verschieben |
+| **Karte** | Alle Footprints als Foto-Pins mit Gruppierung, „In meiner Nähe“, Liste nach Entfernung, Karte oder Satellit |
+| **Statistik** | Weltkarte mit besuchten Ländern, Anteil an der Welt, Kontinente, km, „× um die Erde“, Reisetage, Jahr für Jahr, Extrempunkte, Länderliste |
+| **Ich** | Profil, Kennzahlen, Länder, alle Reisen |
+| **Reise** | Titelbild, Statistik, Karte mit GPS-Route, Zeitleiste |
+| **Abgleich & Sicherung** | Abgleich-Datei speichern und laden, Sicherung als Datei, Wiederherstellen (z. B. auf ein neues Handy), automatische Sicherheitskopien vor jedem Abgleich |
 
-## Sofort ausprobieren (Demo-Modus)
+### Offline
+- Die App startet ohne Internet (Service Worker).
+- Kartenausschnitte, die du einmal angesehen hast, werden gespeichert (bis ca. 4000 Kacheln). Ohne Kacheln zeigt die Karte Ländergrenzen.
+- Das Land eines Footprints wird ohne Internet erkannt. Nur der Ortsname und die Ortssuche brauchen eine Verbindung.
 
-Ohne Supabase-Zugangsdaten läuft alles lokal im Browser (IndexedDB).
+## Abgleich mit Mitreisenden (iCloud Drive)
 
-```bash
-cd docs
-python3 -m http.server 8000
-```
-Dann `http://localhost:8000` öffnen → Banner „Beispieldaten laden“.
+1. **Einmalig:** In der Dateien-App in iCloud Drive einen Ordner „Wegspur“ anlegen → lange drücken → Teilen → Person hinzufügen, Berechtigung „Kann Änderungen vornehmen“. Jede Person trägt unter *Abgleich & Sicherung* ihren Namen ein.
+2. **Bevor man etwas einträgt:** „Laden“ tippen und `wegspur-abgleich.json` aus dem Ordner wählen.
+3. **Danach:** „Speichern“ tippen → „In Dateien sichern“ → Ordner „Wegspur“ → „Ersetzen“.
 
-> GPS und Kamera brauchen **HTTPS** (oder localhost). Für Tests auf dem Handy also direkt hosten (s. u.).
+Neue Einträge beider Seiten werden zusammengeführt, Löschungen werden mit übertragen. Wurde derselbe Eintrag auf beiden Geräten geändert, gewinnt die neuere Änderung. Vor jedem Laden legt die App eine Sicherheitskopie an (die letzten 3 bleiben erhalten). Wer allein reist, nutzt die Datei einfach als Sicherung.
 
-## Cloud einrichten (Supabase, kostenloser Plan reicht)
+## Wichtig auf dem iPhone
 
-1. Auf <https://supabase.com> ein Projekt anlegen (Region: Frankfurt).
-2. **SQL Editor** → Inhalt von `supabase/schema.sql` einfügen → *Run*.
-   (Wer v1 schon eingerichtet hat: nur `supabase/002_kommentare_benachrichtigungen.sql` ausführen.)
-3. **Authentication → Sign In / Providers → Email**: aktiv lassen, **„Allow new users to sign up“ ausschalten** (nur Eingeladene).
-4. **Authentication → Emails → Templates → „Magic Link“**: den Code einbauen, z. B.
-   `<p>Dein Wegspur-Code: <b>{{ .Token }}</b></p>`
-   (Ein Code statt Link funktioniert auch in der installierten iPhone-App.)
-5. **Authentication → Users → Invite user**: Familie und Freunde per E-Mail einladen.
-6. **Project Settings → API**: `Project URL` und `anon public` Key in `docs/js/config.js` eintragen.
-
-Der Anon-Key darf im Browser stehen – die Zeilen-Sicherheitsregeln (RLS) im Schema sorgen dafür, dass nur Mitglieder Daten sehen und jeder nur seine eigenen Sachen ändert.
+Wegspur über **Safari → Teilen → „Zum Home-Bildschirm“** installieren. Nur dann behält iOS die Daten dauerhaft. Reine Safari-Tabs dürfen nach einigen Tagen ohne Nutzung gelöscht werden.
 
 ## Hosten (GitHub Pages)
 
 Reine statische Seite, kein Build nötig. Die App liegt im Ordner `docs/`.
-
 Im Repo: **Settings → Pages → Source: „Deploy from a branch“ → Branch `main`, Ordner `/docs` → Save.**
-Nach 1–2 Minuten läuft sie unter `https://mrfloyd84.github.io/wegspur/`. Auf dem Handy öffnen → „Zum Home-Bildschirm“.
 
-## Claude-Webseite (Vorschau)
-
-Die App ist zusätzlich als Claude-Webseite veröffentlicht. Dort läuft sie im Demo-Modus: Daten nur im jeweiligen Browser, keine Kartenkacheln (stattdessen Offline-Länderumrisse), kein GPS/Standort, keine Online-Ortssuche, kein Export. Für die echte Familien-Version: GitHub Pages + Supabase (oben).
+Zum lokalen Ausprobieren: `cd docs && python3 -m http.server 8000` → http://localhost:8000
 
 ## Ehrliche Grenzen
 
-- **GPS im Hintergrund:** Web-Apps dürfen auf iPhone/Android kein GPS nutzen, wenn sie nicht im Vordergrund sind. Der Tracker zeichnet also nur auf, solange die App offen ist (Option „Bildschirm wachhalten“). Echtes Hintergrund-Tracking ginge nur mit einer nativen Hülle (z. B. Capacitor) – gute Kandidatin für eine spätere Phase.
-- **Benachrichtigungen** erscheinen in der App (Abfrage jede Minute und beim Öffnen). Echte Push-Mitteilungen bei geschlossener App sind ein eigener Schritt (Web Push, auf dem iPhone ab iOS 16.4 nur als installierte App).
-- **Ortsnamen** kommen von OpenStreetMap Nominatim (kostenlos, für kleine private Nutzung gedacht).
-- **Kartenkacheln:** CARTO (dunkel) und Esri (Satellit), mit Quellenangabe.
+- **GPS im Hintergrund:** Web-Apps bekommen kein GPS, solange sie im Hintergrund sind. Der Tracker zeichnet nur auf, während die App offen ist (Option „Bildschirm wachhalten“).
+- **Abgleich ist nicht live:** Änderungen sieht die andere Person erst, wenn du speicherst und sie lädt.
+- **Größe der Abgleich-Datei:** Fotos werden auf 1600 px verkleinert, das sind etwa 250–400 KB pro Foto. 200 Fotos ergeben eine Datei von rund 70 MB.
 
-## Geplante nächste Phasen
+## Optionale Cloud-Version (ausgeblendet)
 
-1. ~~Kommentare, Benachrichtigungen~~ ✔ · Push-Mitteilungen aufs Handy (Web Push), Follower innerhalb des Kreises
-2. Reise-Statistiken ausbauen (Höhenprofil, Tage pro Land, Weltkarte „Meine Länder“)
-3. Flyover-Video der Route (3D-Kamerafahrt, z. B. mit MapLibre GL)
-4. Reisebuch als PDF
-5. Optional: native Hülle mit Hintergrund-Tracking
+Im Code steckt weiterhin eine Variante mit Supabase: Login für Familie und Freunde, gemeinsamer Feed, Likes, Kommentare, Benachrichtigungen. Sie ist ausgeblendet. Zum Aktivieren in `docs/js/config.js` die Supabase-Daten eintragen und `SOCIAL: true` setzen, das Datenbank-Schema liegt in `supabase/`.
 
 ## Aufbau
 
@@ -75,12 +57,13 @@ Die App ist zusätzlich als Claude-Webseite veröffentlicht. Dort läuft sie im 
 docs/
   index.html, manifest.webmanifest, sw.js
   css/app.css
-  js/config.js          ← Supabase-Zugang hier eintragen
-  js/app.js             Router + alle Ansichten
-  js/geo.js             GPS-Tracker, EXIF, Fotoverkleinerung, Ortssuche
-  js/store-supabase.js  Cloud-Datenschicht
-  js/store-local.js     Demo-Datenschicht (gleiche Schnittstelle)
+  js/config.js          Einstellungen (SOCIAL, Supabase optional)
+  js/app.js             Router + alle Ansichten, Abgleich-Oberfläche
+  js/store-local.js     Offline-Datenschicht + Abgleich/Sicherung
+  js/store-supabase.js  optionale Cloud-Datenschicht
+  js/geo.js             GPS-Tracker, Foto-Daten, Ortssuche, Offline-Ländererkennung
+  js/world-data.js      Weltkarte (Natural Earth) + Länderliste
   js/demo-seed.js       Beispieldaten
-  vendor/               Leaflet, exifr, supabase-js (lokal, kein CDN)
-supabase/schema.sql     Tabellen, Sicherheitsregeln, Foto-Speicher
+  vendor/               Leaflet, exifr, d3-geo, topojson, supabase-js (lokal, kein CDN)
+supabase/               Schema für die optionale Cloud-Version
 ```

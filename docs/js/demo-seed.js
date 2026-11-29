@@ -53,7 +53,7 @@ const MEMBERS = [
   { id: 'demo-lena', display_name: 'Lena', bio: '', avatar_url: null, created_at: '2026-05-21T10:00:00Z' },
 ];
 
-export async function seedDemo(store) {
+export async function seedDemo(store, { social = false } = {}) {
   let seed = 1;
   const saved = [];
   for (const tr of TRIPS) {
@@ -82,7 +82,7 @@ export async function seedDemo(store) {
     if (tr === TRIPS[0]) await store.addTrackPoints(trip.id, track);
   }
 
-  if (!store._seedSocial) return;
+  if (!store._seedSocial || !social) return;
   const ago = h => new Date(Date.now() - h * 3600000).toISOString();
   const [rees, kalkar, xanten] = saved;
   const c1 = { id: 'demo-c1', footprint_id: xanten.id, user_id: 'demo-gisela', body: 'Da war ich 1975 mit Opa! Grüß mir das Amphitheater 😊', created_at: ago(30) };

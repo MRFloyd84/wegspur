@@ -294,3 +294,14 @@ a.stats { color: inherit; }
 .ext span { font-size: 12px; color: var(--muted); }
 .ext small { color: var(--muted); font-size: 12px; }
 @media (max-width: 360px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+
+/* ---------- Abgleich ---------- */
+.syncbar { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 8px; }
+.syncbar .st { font-size: 13px; color: var(--muted); margin-bottom: 10px; line-height: 1.45; }
+.syncbar .st b { color: var(--text); font-weight: 600; }
+.syncbar.dirty { border-color: rgba(255,181,71,.55); background: rgba(255,181,71,.07); }
+.syncbar.dirty .st > b:first-child { color: var(--accent); }
+.syncbar .btn { min-height: 42px; padding: 8px 14px; }
+.planlist { margin: 6px 0 12px; padding-left: 20px; line-height: 1.6; }
+.steps p { margin: 10px 0; line-height: 1.5; font-size: 15px; }
+.steps code { font-size: 13px; background: var(--surface-2); padding: 1px 6px; border-radius: 6px; }
