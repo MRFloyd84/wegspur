@@ -68,12 +68,15 @@ export async function seedDemo(store, { social = false } = {}) {
         country_code: f.cc || 'DE', taken_at: dayIso(f.d, f.h),
       }, { newPhotos: photos }));
       if (prev) {
-        for (let i = 0; i <= 20; i++) {
-          const k = i / 20;
+        // Fahrt dauert höchstens 2 Std. (Punkte alle paar Minuten, wie beim echten Tracker)
+        const tA = Date.parse(dayIso(prev.d, prev.h)), tB = Date.parse(dayIso(f.d, f.h));
+        const tStart = Math.max(tA, tB - 2 * 3600000);
+        for (let i = 0; i <= 40; i++) {
+          const k = i / 40;
           track.push({
             lat: prev.lat + (f.lat - prev.lat) * k + Math.sin(k * 9) * 0.004,
             lng: prev.lng + (f.lng - prev.lng) * k + Math.cos(k * 7) * 0.004,
-            accuracy: 10, recorded_at: new Date(Date.parse(dayIso(prev.d, prev.h)) + k * (Date.parse(dayIso(f.d, f.h)) - Date.parse(dayIso(prev.d, prev.h)))).toISOString(),
+            accuracy: 10, recorded_at: new Date(tStart + k * (tB - tStart)).toISOString(),
           });
         }
       }

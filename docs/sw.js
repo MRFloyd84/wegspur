@@ -1,11 +1,11 @@
 // Wegspur Service Worker: App-Dateien und angesehene Kartenkacheln offline verfügbar
-const CACHE = 'wegspur-v5';
+const CACHE = 'wegspur-v6';
 const TILES = 'wegspur-tiles-v1';
 const MAX_TILES = 4000; // ca. 60–100 MB Kartenkacheln für unterwegs
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/config.js', 'js/geo.js', 'js/store-local.js', 'js/store-supabase.js', 'js/demo-seed.js', 'js/world-data.js',
-  'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/exifr.js', 'vendor/supabase.js', 'vendor/d3-array.min.js', 'vendor/d3-geo.min.js', 'vendor/topojson-client.min.js',
+  'js/app.js', 'js/config.js', 'js/geo.js', 'js/store-local.js', 'js/store-supabase.js', 'js/demo-seed.js', 'js/world-data.js', 'js/export.js',
+  'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/exifr.js', 'vendor/supabase.js', 'vendor/d3-array.min.js', 'vendor/d3-geo.min.js', 'vendor/topojson-client.min.js', 'vendor/jspdf.umd.min.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-180.png',
 ];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });

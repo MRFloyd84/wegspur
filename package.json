@@ -11,5 +11,8 @@
     "topojson-client": "3.1.0",
     "world-atlas": "2.0.2",
     "world-countries": "5.1.0"
+  },
+  "dependencies": {
+    "jspdf": "^4.2.1"
   }
 }

@@ -244,6 +244,7 @@ const routes = [
   [/^#\/footprint\/([\w-]+)$/, viewFp, ''],
   [/^#\/reise\/neu$/, viewTripEdit, ''],
   [/^#\/reise\/([\w-]+)\/bearbeiten$/, viewTripEdit, ''],
+  [/^#\/reise\/([\w-]+)\/flyover$/, viewFlyover, ''],
   [/^#\/reise\/([\w-]+)$/, viewTrip, ''],
   [/^#\/karte$/, viewMap, 'karte'],
   [/^#\/entdecken$/, viewDiscover, 'entdecken'],
@@ -576,11 +577,18 @@ async function viewTrip(ctx, id) {
     ${isOwner ? `<div class="row"><a class="btn primary" href="#/footprint/neu?reise=${id}">+ Footprint</a>
       <button class="btn ${live ? 'danger' : ''}" data-track>${live ? 'Tracker stoppen' : 'Route tracken'}</button></div>` : ''}
     ${geoFps.length || track.length ? '<div class="tripmap" id="tripmap"></div>' : ''}
+    ${fps.length ? `<div class="section-title">Erinnerung teilen</div>
+    <div class="share-grid">
+      <button class="share-btn" data-mem="pdf"><span>📖</span><b>Reisebuch</b><small>PDF zum Drucken</small></button>
+      <button class="share-btn" data-mem="html"><span>🌐</span><b>Webseite</b><small>eine Datei, offline</small></button>
+      <a class="share-btn" href="#/reise/${id}/flyover"><span>🎬</span><b>Flyover</b><small>Video der Route</small></a>
+    </div>` : ''}
     <div class="section-title">Verlauf</div>
     ${asc.length ? `<div class="timeline">${asc.map(f => `<div class="tl">${fpCard(f, { showAuthor: false })}</div>`).join('')}</div>`
       : `<div class="empty"><p>Noch keine Footprints auf dieser Reise.</p>${isOwner ? `<a class="btn primary" href="#/footprint/neu?reise=${id}">Ersten Footprint posten</a>` : ''}</div>`}`;
 
   $('[data-track]')?.addEventListener('click', async () => { await toggleTracker(id); });
+  view.querySelectorAll('[data-mem]').forEach(btn => btn.onclick = () => exportMemory(btn.dataset.mem, id));
   $('[data-more]')?.addEventListener('click', () => {
     const p = openSheet(`<h3>${esc(t.title)}</h3>
       <a class="btn ghost block" href="#/reise/${id}/bearbeiten">Reise bearbeiten</a>
@@ -606,11 +614,11 @@ async function viewTrip(ctx, id) {
     ctx.onLeave(() => map.remove());
     const bounds = [];
     if (track.length > 1) {
-      // In Abschnitte teilen: > 10 Min. ohne Punkt = Pause (Bildschirm aus) → gestrichelt
+      // In Abschnitte teilen: > 10 Min. ohne Punkt und > 1 km weiter = Pause (Bildschirm aus) → gestrichelt
       const segs = [[track[0]]], gaps = [];
       for (let i = 1; i < track.length; i++) {
         const dt = (Date.parse(track[i].recorded_at) - Date.parse(track[i - 1].recorded_at)) / 60000;
-        if (dt > 10) { gaps.push([track[i - 1], track[i]]); segs.push([track[i]]); }
+        if (dt > 10 && geo.distanceM(track[i - 1], track[i]) > 1000) { gaps.push([track[i - 1], track[i]]); segs.push([track[i]]); }
         else segs[segs.length - 1].push(track[i]);
       }
       segs.filter(sg => sg.length > 1).forEach(sg => L.polyline(sg.map(p => [p.lat, p.lng]), { color: '#4fc3b0', weight: 4, opacity: .9 }).addTo(map));
@@ -739,7 +747,7 @@ function bindSyncBar() {
 
 // Datei an den Nutzer geben: iPhone/Android → Teilen-Menü („In Dateien sichern“), sonst Download
 async function saveFile(filename, blob) {
-  const file = new File([blob], filename, { type: 'application/json' });
+  const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
   const mobile = isIOS || /Android/i.test(navigator.userAgent);
   if (mobile && navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title: filename }); return true; }
@@ -748,7 +756,7 @@ async function saveFile(filename, blob) {
       if (e?.name === 'NotAllowedError') {
         // Vorbereitung hat zu lange gedauert – einmal erneut antippen lassen
         const go = await new Promise(resolve => {
-          const pnl = openSheet(`<h3>Datei ist bereit</h3><p class="hint">„${esc(filename)}“ (${fmtSize(blob.size)}). Im Teilen-Menü „In Dateien sichern“ wählen.</p>
+          const pnl = openSheet(`<h3>Datei ist bereit</h3><p class="hint">„${esc(filename)}“ (${fmtSize(blob.size)}). Im Teilen-Menü speichern oder verschicken.</p>
             <button class="btn primary block" data-ok>Jetzt sichern</button><button class="btn ghost block" data-no>Abbrechen</button>`);
           $('[data-ok]', pnl).onclick = () => { closeSheet(); resolve(true); };
           $('[data-no]', pnl).onclick = () => { closeSheet(); resolve(false); };
@@ -912,6 +920,110 @@ async function viewSync(ctx) {
     if (!(await askConfirm('Wirklich alle Reisen, Footprints, Fotos und Routen auf diesem Gerät löschen? (Eine Sicherheitskopie bleibt hier erhalten.)'))) return;
     await tracker.stop(); await store.sync.wipe(); toast('Alle Daten gelöscht'); location.hash = '#/start';
   };
+}
+
+// ---------------------------------------------------------------------
+//  Erinnerungen: Reisebuch (PDF), Webseite, Flyover-Video
+// ---------------------------------------------------------------------
+function progressSheet(title) {
+  const p = openSheet(`<h3>${esc(title)}</h3><div class="pbar"><i style="width:0%"></i></div><p class="hint" data-ptext>Wird vorbereitet …</p>`);
+  $('#sheet').onclick = null; // nicht versehentlich schließen
+  return {
+    set(v, text) { $('.pbar i', p).style.width = `${Math.round(v * 100)}%`; if (text) $('[data-ptext]', p).textContent = text; },
+    done() { closeSheet(); },
+  };
+}
+
+let memBusy = false;
+async function exportMemory(kind, tripId) {
+  if (memBusy) return; memBusy = true;
+  const ui = progressSheet(kind === 'pdf' ? 'Reisebuch wird erstellt' : 'Webseite wird erstellt');
+  try {
+    const exp = await import('./export.js');
+    const res = kind === 'pdf' ? await exp.buildPdf(store, tripId, (v, t) => ui.set(v, t)) : await exp.buildHtml(store, tripId, (v, t) => ui.set(v, t));
+    ui.done();
+    const ok = await saveFile(res.filename, res.blob);
+    if (ok) toast(kind === 'pdf' ? `Reisebuch erstellt (${res.pages} Seiten, ${fmtSize(res.blob.size)})` : `Webseite erstellt (${fmtSize(res.blob.size)}) – öffnet sich in jedem Browser, auch offline`, 5000);
+  } catch (e) { console.error(e); ui.done(); toast('Erstellen fehlgeschlagen: ' + e.message, 5000); }
+  finally { memBusy = false; }
+}
+
+async function viewFlyover(ctx, tripId) {
+  const t = await store.getTrip(tripId);
+  if (!t) throw new Error('Reise nicht gefunden');
+  let landscape = false, fly = null, video = null, wake = null, recording = false;
+  const supported = !!(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream);
+  view.innerHTML = `${backBar('Flyover-Video')}
+    <p class="hint" style="margin-top:-8px">${esc(t.title)} – eine Kamerafahrt entlang deiner Route mit Fotos und Stationen.</p>
+    <div class="seg" id="fmt" style="margin-bottom:12px"><button data-f="p" class="on">📱 Hochformat</button><button data-f="l">🖥️ Querformat</button></div>
+    <div class="fly-stage" id="stage"><canvas id="fly"></canvas><div class="fly-wait" id="wait"><div class="spinner" style="margin:0 auto 10px"></div><span id="waittext">Wird vorbereitet …</span></div></div>
+    <div class="pbar" id="fpbar" hidden><i style="width:0%"></i></div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="preview" disabled>▶ Vorschau</button><button class="btn primary" id="record" disabled>🎬 Video erstellen</button></div>
+    <div id="result"></div>
+    <p class="hint" id="flyhint">${supported ? 'Das Video wird in Echtzeit aufgenommen. Lass den Bildschirm währenddessen an und wechsle nicht die App.' : 'Dieser Browser kann keine Videos aufnehmen – die Vorschau funktioniert trotzdem.'}</p>`;
+  const canvas = $('#fly');
+
+  async function prepare() {
+    fly?.stop(); fly = null;
+    $('#wait').hidden = false; $('#preview').disabled = $('#record').disabled = true;
+    $('#stage').classList.toggle('land', landscape);
+    try {
+      fly = await createFly(canvas, landscape, (v, txt) => { if (ctx.alive()) $('#waittext').textContent = `${txt} ${Math.round(v * 100)} %`; });
+      if (!ctx.alive()) return;
+      $('#wait').hidden = true; $('#preview').disabled = false; $('#record').disabled = !supported;
+      $('#flyhint').textContent = `${Math.round(fly.duration)} Sekunden · ${fly.stops} Stationen · ${fly.usedTiles ? 'mit Kartenbild' : 'Offline-Karte (Länderumrisse)'}. ` + (supported ? 'Das Video wird in Echtzeit aufgenommen – Bildschirm anlassen und nicht die App wechseln.' : 'Dieser Browser kann keine Videos aufnehmen.');
+    } catch (e) {
+      $('#wait').innerHTML = `<p style="padding:20px;text-align:center">${esc(e.message)}</p>`;
+    }
+  }
+  async function createFly(cv, land, onP) {
+    const exp = await import('./export.js');
+    return exp.createFlyover(store, tripId, cv, { landscape: land, onProgress: onP });
+  }
+  const lockOn = async () => { try { wake = await navigator.wakeLock?.request('screen'); } catch {} };
+  const lockOff = () => { try { wake?.release(); } catch {} wake = null; };
+
+  $('#fmt').onclick = e => {
+    const b = e.target.closest('button'); if (!b || recording) return;
+    landscape = b.dataset.f === 'l';
+    $$('#fmt button').forEach(x => x.classList.toggle('on', x === b));
+    prepare();
+  };
+  $('#preview').onclick = async () => {
+    if (!fly) return;
+    $('#preview').disabled = $('#record').disabled = true;
+    $('#fpbar').hidden = false;
+    await fly.play({ onTick: v => { $('#fpbar i').style.width = `${v * 100}%`; } }).catch(() => {});
+    if (!ctx.alive()) return;
+    $('#fpbar').hidden = true; $('#preview').disabled = false; $('#record').disabled = !supported;
+  };
+  $('#record').onclick = async () => {
+    if (!fly) return;
+    recording = true; $('#preview').disabled = $('#record').disabled = true; $('#result').innerHTML = '';
+    $('#fpbar').hidden = false; await lockOn();
+    toast('Aufnahme läuft – Bildschirm anlassen …', 4000);
+    try {
+      const res = await fly.play({ record: true, onTick: v => { $('#fpbar i').style.width = `${v * 100}%`; } });
+      if (!ctx.alive() || !res) return;
+      if (video) URL.revokeObjectURL(video);
+      video = URL.createObjectURL(res.blob);
+      const name = `flyover-${(await import('./export.js')).slug(t.title)}.${res.ext}`;
+      $('#result').innerHTML = `<div class="section-title">Dein Video</div>
+        <video src="${video}" controls playsinline class="fly-video ${landscape ? 'land' : ''}"></video>
+        <button class="btn primary block" id="savevid" style="margin-top:10px">Video speichern / teilen</button>
+        <p class="hint">${esc(res.ext.toUpperCase())} · ${fmtSize(res.blob.size)}${res.ext === 'webm' ? ' · WebM spielt Android ab; für WhatsApp/iPhone ggf. in MP4 umwandeln.' : ''}</p>`;
+      $('#savevid').onclick = async () => {
+        const ok = await saveFile(name, res.blob);
+        if (ok === 'download') toast('Video in „Downloads“ gespeichert');
+      };
+    } catch (e) { toast('Aufnahme fehlgeschlagen: ' + e.message, 5000); }
+    finally {
+      recording = false; lockOff();
+      if (ctx.alive()) { $('#fpbar').hidden = true; $('#preview').disabled = false; $('#record').disabled = !supported; }
+    }
+  };
+  ctx.onLeave(() => { fly?.stop(); lockOff(); if (video) setTimeout(() => URL.revokeObjectURL(video), 1000); });
+  prepare();
 }
 
 // ---------------------------------------------------------------------

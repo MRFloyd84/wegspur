@@ -326,3 +326,18 @@ a.stats { color: inherit; }
 .trk-howto { margin: 6px 0 12px; font-size: 14px; }
 .trk-howto p { margin: 8px 0 4px; }
 .trk-howto ul { margin: 0 0 8px; padding-left: 18px; line-height: 1.5; color: #d8d6d0; }
+
+/* ---------- Erinnerungen ---------- */
+.share-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.share-btn { background: var(--surface); border: 0; border-radius: 16px; padding: 14px 6px; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; text-align: center; color: var(--text); }
+.share-btn span { font-size: 26px; }
+.share-btn b { font-size: 14px; }
+.share-btn small { font-size: 11px; color: var(--muted); }
+.pbar { height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; margin: 10px 0 6px; }
+.pbar i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.fly-stage { position: relative; margin: 0 auto; width: min(100%, 360px); aspect-ratio: 9 / 16; border-radius: 18px; overflow: hidden; background: #16202b; }
+.fly-stage.land { width: 100%; aspect-ratio: 16 / 9; }
+.fly-stage canvas { width: 100%; height: 100%; display: block; }
+.fly-wait { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--muted); font-size: 14px; background: rgba(22,32,43,.85); }
+.fly-video { display: block; margin: 0 auto; width: min(100%, 360px); border-radius: 16px; background: #000; }
+.fly-video.land { width: 100%; }

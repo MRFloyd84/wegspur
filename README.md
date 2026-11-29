@@ -15,6 +15,7 @@ Mit Mitreisenden gleichst du über **eine Datei in einem geteilten iCloud-Drive-
 | **Statistik** | Weltkarte mit besuchten Ländern, Anteil an der Welt, Kontinente, km, „× um die Erde“, Reisetage, Jahr für Jahr, Extrempunkte, Länderliste |
 | **Ich** | Profil, Kennzahlen, Länder, alle Reisen |
 | **Reise** | Titelbild, Statistik, Karte mit GPS-Route, Zeitleiste |
+| **Erinnerung teilen** | Je Reise: **Reisebuch als PDF** (A5: Titelseite, Routenkarte mit Stationen, eine Seite je Footprint), **Webseite** (eine HTML-Datei mit Fotos und Karte, öffnet offline in jedem Browser), **Flyover-Video** (Kamerafahrt entlang der Route mit Foto-Karten, Hoch- oder Querformat) |
 | **Abgleich & Sicherung** | Abgleich-Datei speichern und laden, Sicherung als Datei, Wiederherstellen (z. B. auf ein neues Handy), automatische Sicherheitskopien vor jedem Abgleich |
 
 ### Offline
@@ -37,6 +38,12 @@ Neue Einträge beider Seiten werden zusammengeführt, Löschungen werden mit üb
 - **Web-Apps bekommen kein GPS, solange der Bildschirm gesperrt ist oder eine andere App läuft.** Das gilt auf dem iPhone und auf Android. Deshalb hält Wegspur den Bildschirm wach (Option beim Start). Pausen werden erkannt und gemeldet, und die Lücke wird auf der Karte gestrichelt gezeichnet.
 - iPhone: Einstellungen → Datenschutz & Sicherheit → Ortungsdienste → Safari-Websites → „Beim Verwenden der App“ und „Genauer Standort“.
 - Android: Standort für Chrome erlauben, „Genaue Position“ an, Energiesparmodus aus.
+
+## Erinnerungen (PDF, Webseite, Video)
+
+Alles wird auf dem Gerät erzeugt. Die Kartenbilder kommen mit Internet von CARTO/OpenStreetMap, offline von den eingebauten Länderumrissen.
+- **Flyover-Video:** Es wird in Echtzeit aufgenommen (ca. 15–60 Sekunden), währenddessen den Bildschirm anlassen. Auf dem iPhone und im aktuellen Chrome entsteht MP4, in älteren Android-Browsern WebM.
+- Gespeichert bzw. geteilt wird über das Teilen-Menü (WhatsApp, Mail, Dateien …), sonst als Download.
 
 ## Android
 
