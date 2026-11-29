@@ -11,7 +11,8 @@ Mit Mitreisenden gleichst du über **eine Datei in einem geteilten iCloud-Drive-
 |---|---|
 | **Start** | GPS-Tracker-Schalter, „Neue Reise“, Reisen als Karten, **Filterleiste nach Reiseart** (Städtereise, Roadtrip, Wandern, Camping … oder eigene), Tagebuch aller Footprints, Abgleich-Leiste |
 | **Footprint (+)** | Mehrere Fotos (werden verkleinert), Ort und Zeit automatisch aus den Foto-Daten, sonst aktueller Standort, Ortssuche, Pin auf der Karte verschieben |
-| **Karte** | Alle Footprints als Foto-Pins mit Gruppierung, „In meiner Nähe“, Liste nach Entfernung, Karte oder Satellit |
+| **Karte** | Alle Footprints als Foto-Pins mit Gruppierung, „In meiner Nähe“, Liste nach Entfernung, Karte oder Satellit, ⭐ **Hotspots** (Sehenswürdigkeiten) mit Details |
+| **Offline-Karten** | Bereich per Rahmen frei wählen, Detailstufe (Übersicht/Straßen/Detail), Größe vorab, Download mit Fortschritt und Abbrechen, Sehenswürdigkeiten aus OpenStreetMap mitspeichern, Bereiche verwalten/löschen; auch direkt von einer Reise aus |
 | **Statistik** | Weltkarte mit besuchten Ländern, Anteil an der Welt, Kontinente, km, „× um die Erde“, Reisetage, Jahr für Jahr, Extrempunkte, Länderliste |
 | **Ich** | Profil, Kennzahlen, Länder, alle Reisen |
 | **Reise** | Titelbild, Statistik, Karte mit GPS-Route, Zeitleiste |
@@ -20,7 +21,10 @@ Mit Mitreisenden gleichst du über **eine Datei in einem geteilten iCloud-Drive-
 
 ### Offline
 - Die App startet ohne Internet (Service Worker).
-- Kartenausschnitte, die du einmal angesehen hast, werden gespeichert (bis ca. 4000 Kacheln). Ohne Kacheln zeigt die Karte Ländergrenzen.
+- **Offline-Karten:** Karte → ⤓ (oder auf einer Reise „Karte dieser Reise offline speichern“). Mit dem Rahmen wählst du das Gebiet, dazu die Detailstufe. Die App zeigt vorher, wie viele Kartenteile und wie viele MB das sind (max. 8000 Kartenteile pro Bereich). Heruntergeladene Bereiche werden nie automatisch gelöscht.
+- **Hotspots:** Museen, Burgen und Schlösser, Aussichtspunkte, Denkmäler, Kirchen, Zoos, Gipfel, Wasserfälle, Strände, Naturschutzgebiete … aus OpenStreetMap (Overpass-API), bis zu 500 je Bereich, sortiert nach Bedeutung. Offline verfügbar sind Name, Art, Beschreibung, Adresse, Öffnungszeiten und Eintritt. Ein Tipp auf einen Hotspot öffnet „Hier einen Footprint posten“ mit fertig eingetragenem Ort.
+- Zusätzlich bleiben Kartenausschnitte, die du angesehen hast, gespeichert (bis ca. 4000 Kacheln). Ohne Kacheln zeigt die Karte Ländergrenzen.
+- Satellitenbilder (Esri) dürfen laut Nutzungsbedingungen nicht offline gespeichert werden, deshalb wird nur die Straßenkarte heruntergeladen.
 - Das Land eines Footprints wird ohne Internet erkannt. Nur der Ortsname und die Ortssuche brauchen eine Verbindung.
 
 ## Abgleich mit Mitreisenden (iCloud Drive)

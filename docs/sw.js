@@ -1,10 +1,11 @@
 // Wegspur Service Worker: App-Dateien und angesehene Kartenkacheln offline verfügbar
-const CACHE = 'wegspur-v12';
+const CACHE = 'wegspur-v14';
 const TILES = 'wegspur-tiles-v1';
+const OFFLINE = 'wegspur-offline-tiles'; // heruntergeladene Bereiche – werden nie automatisch gelöscht
 const MAX_TILES = 4000; // ca. 60–100 MB Kartenkacheln für unterwegs
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/config.js', 'js/geo.js', 'js/store-local.js', 'js/store-supabase.js', 'js/demo-seed.js', 'js/world-data.js', 'js/export.js',
+  'js/app.js', 'js/config.js', 'js/geo.js', 'js/store-local.js', 'js/store-supabase.js', 'js/demo-seed.js', 'js/world-data.js', 'js/export.js', 'js/offline.js',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/exifr.js', 'vendor/supabase.js', 'vendor/d3-array.min.js', 'vendor/d3-geo.min.js', 'vendor/topojson-client.min.js', 'vendor/jspdf.umd.min.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-180.png',
 ];
@@ -17,7 +18,7 @@ self.addEventListener('install', e => {
   self.skipWaiting();
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== TILES).map(k => caches.delete(k)))));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== TILES && k !== OFFLINE).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 async function trimTiles() {
@@ -28,14 +29,21 @@ const isTile = h => h.endsWith('basemaps.cartocdn.com') || h === 'server.arcgiso
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   // Kartenkacheln: einmal angesehen = offline verfügbar
+  // Downloads der Offline-Karten (cache: 'reload') direkt durchlassen – sie landen im eigenen Cache
+  if (e.request.cache === 'reload' && isTile(url.hostname)) return;
   if (e.request.method === 'GET' && isTile(url.hostname)) {
-    e.respondWith(caches.open(TILES).then(async c => {
-      const hit = await c.match(e.request);
+    e.respondWith((async () => {
+      const off = await (await caches.open(OFFLINE)).match(e.request.url, { ignoreVary: true });
+      if (off) return off;
+      const c = await caches.open(TILES);
+      const hit = await c.match(e.request.url, { ignoreVary: true });
       if (hit) return hit;
-      const r = await fetch(e.request);
-      if (r.ok || r.type === 'opaque') { c.put(e.request, r.clone()); trimTiles(); }
-      return r;
-    }));
+      try {
+        const r = await fetch(e.request);
+        if (r.ok || r.type === 'opaque') { c.put(e.request.url, r.clone()); trimTiles(); }
+        return r;
+      } catch { return Response.error(); }
+    })());
     return;
   }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // Supabase, Karten, Nominatim: direkt

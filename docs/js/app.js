@@ -97,6 +97,7 @@ const I = {
   comment: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>',
   send: '<svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-7z"/></svg>',
   search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
+  download: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
   chart: '<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
   share: '<svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>',
 };
@@ -330,6 +331,7 @@ const routes = [
   [/^#\/reise\/([\w-]+)\/flyover$/, viewFlyover, ''],
   [/^#\/reise\/([\w-]+)$/, viewTrip, ''],
   [/^#\/karte$/, viewMap, 'karte'],
+  [/^#\/offline$/, viewOffline, 'karte'],
   [/^#\/entdecken$/, viewDiscover, 'entdecken'],
   [/^#\/benachrichtigungen$/, viewNotifications, 'start'],
   [/^#\/abgleich$/, viewSync, 'ich'],
@@ -700,7 +702,7 @@ async function viewTrip(ctx, id) {
     </div>
     ${isOwner ? `<div class="row"><a class="btn primary" href="#/footprint/neu?reise=${id}">+ Footprint</a>
       <button class="btn ${live ? 'danger' : ''}" data-track>${live ? 'Tracker stoppen' : 'Route tracken'}</button></div>` : ''}
-    ${geoFps.length || track.length ? '<div class="tripmap" id="tripmap"></div>' : ''}
+    ${geoFps.length || track.length ? `<div class="tripmap" id="tripmap"></div><a class="btn ghost block" href="#/offline?reise=${id}" style="margin:-6px 0 6px">⤓ Karte dieser Reise offline speichern</a>` : ''}
     ${fps.length ? `<div class="section-title">Erinnerung teilen</div>
     <div class="share-grid">
       <button class="share-btn" data-mem="pdf"><span>📖</span><b>Reisebuch</b><small>PDF zum Drucken</small></button>
@@ -1559,7 +1561,13 @@ async function viewFpEdit(ctx, id) {
   $('#q').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } };
 
   // Neuer Footprint: aktuellen Standort als Vorschlag (wird von Foto-GPS überschrieben)
-  if (!existing) geo.getPosition(8000).then(p => { if (ctx.alive() && st.lat == null && !st.locFromPhoto) setLoc(p.lat, p.lng); }).catch(() => {});
+  const qLat = parseFloat(ctx.query.get('lat')), qLng = parseFloat(ctx.query.get('lng'));
+  if (!existing && !isNaN(qLat) && !isNaN(qLng)) {
+    const qName = ctx.query.get('name') || '';
+    if (qName && !$('#title').value) $('#title').value = qName;
+    geo.countryAt(qLat, qLng).then(cc => setLoc(qLat, qLng, true, { place_name: '', country_code: cc }))
+      .then(() => geo.reverseGeocode(qLat, qLng)).then(g => { if (ctx.alive() && g.place_name) $('#place').value = g.place_name; }).catch(() => {});
+  } else if (!existing) geo.getPosition(8000).then(p => { if (ctx.alive() && st.lat == null && !st.locFromPhoto) setLoc(p.lat, p.lng); }).catch(() => {});
 
   // ---- Speichern ----
   $('#save').onclick = async () => {
@@ -1583,19 +1591,51 @@ async function viewFpEdit(ctx, id) {
 // ---------------------------------------------------------------------
 async function viewMap(ctx) {
   view.classList.add('full');
+  const off = await import('./offline.js');
+  let showPois = (() => { try { return localStorage.getItem('wegspur.pois') !== '0'; } catch { return true; } })();
+  let listMode = 'fp';
   view.innerHTML = `<div class="mapwrap"><div id="bigmap"></div>
-    <div class="map-search"><span>In meiner Nähe</span><button class="iconbtn" id="locate" style="background:var(--accent);color:var(--accent-ink)">${I.locate}</button></div>
-    <div class="map-sheet"><div class="grab"></div><div id="near"><div class="spinner" style="margin:10px auto"></div></div></div></div>`;
+    <div class="map-search"><span>In meiner Nähe</span>
+      <button class="iconbtn ${showPois ? 'on' : ''}" id="poitoggle" aria-label="Sehenswürdigkeiten ein/aus" title="Sehenswürdigkeiten">⭐</button>
+      <a class="iconbtn" href="#/offline" aria-label="Offline-Karten" title="Offline-Karten">${I.download}</a>
+      <button class="iconbtn" id="locate" style="background:var(--accent);color:var(--accent-ink)" aria-label="Mein Standort">${I.locate}</button></div>
+    <div class="map-sheet"><div class="grab"></div><div id="sheetseg"></div><div id="near"><div class="spinner" style="margin:10px auto"></div></div></div></div>`;
   const map = baseMap($('#bigmap'));
   ctx.onLeave(() => map.remove());
   map.setView([51.3, 9.5], 5);
 
-  const fps = (await store.listFootprints({ limit: 1000 })).filter(f => f.lat != null);
+  const [fps, pois, areas] = await Promise.all([
+    store.listFootprints({ limit: 1000 }).then(l => l.filter(f => f.lat != null)),
+    off.allPois().catch(() => []), off.listAreas().catch(() => []),
+  ]);
   if (!ctx.alive()) return;
-  if (fps.length) map.fitBounds(fps.map(f => [f.lat, f.lng]), { padding: [60, 60], maxZoom: 12 });
+  const focusArea = areas.find(a => a.id === ctx.query.get('bereich'));
+  if (focusArea) { const b = focusArea.bounds; map.fitBounds([[b.s, b.w], [b.n, b.e]]); listMode = 'poi'; }
+  else if (fps.length) map.fitBounds(fps.map(f => [f.lat, f.lng]), { padding: [60, 60], maxZoom: 12 });
+  else if (areas.length) { const b = areas[0].bounds; map.fitBounds([[b.s, b.w], [b.n, b.e]]); }
 
-  // Einfaches Clustering nach Bildschirmabstand
+  const poiLayer = L.layerGroup();
   const layer = L.layerGroup().addTo(map);
+  const distTxt = d => d < 1000 ? Math.round(d) + ' m' : (d < 10000 ? (d / 1000).toFixed(1).replace('.', ',') : Math.round(d / 1000)) + ' km';
+
+  function drawPois() {
+    poiLayer.clearLayers();
+    if (!showPois || !pois.length) { poiLayer.remove(); return; }
+    poiLayer.addTo(map);
+    const z = map.getZoom(), b = map.getBounds().pad(0.2);
+    // Je nach Zoom nur die wichtigsten zeigen, damit die Karte lesbar bleibt
+    const minScore = z >= 13 ? -1 : z >= 11 ? 2 : z >= 9 ? 4 : z >= 7 ? 6 : 99;
+    const vis = pois.filter(p => p.score >= minScore && b.contains([p.lat, p.lng]));
+    const taken = [];
+    for (const p of vis) {
+      const pt = map.latLngToLayerPoint([p.lat, p.lng]);
+      if (taken.some(t => t.distanceTo(pt) < 30)) continue;
+      taken.push(pt);
+      L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: `<div class="poi-pin" title="${esc(p.name)}">${off.poiInfo(p.type)[0]}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }), zIndexOffset: -100 })
+        .addTo(poiLayer).on('click', () => poiSheet(p));
+    }
+  }
+
   function draw() {
     layer.clearLayers();
     const clusters = [];
@@ -1611,15 +1651,44 @@ async function viewMap(ctx) {
         else map.fitBounds(c.items.map(i => [i.lat, i.lng]), { padding: [60, 60] });
       });
     }
-    const center = map.getCenter();
-    const near = fps.map(f => ({ f, d: geo.distanceM({ lat: center.lat, lng: center.lng }, f) })).sort((a, b) => a.d - b.d).slice(0, 25);
+    drawPois();
+    renderList();
+  }
+
+  function renderList() {
+    const center = map.getCenter(), c = { lat: center.lat, lng: center.lng };
+    const vb = map.getBounds();
+    const nearPois = showPois && pois.length ? pois.filter(p => vb.contains([p.lat, p.lng])).map(p => ({ p, d: geo.distanceM(c, p) })).sort((a, b) => a.d - b.d) : [];
+    $('#sheetseg').innerHTML = nearPois.length || (showPois && pois.length)
+      ? `<div class="seg" style="margin-bottom:6px"><button data-lm="fp" class="${listMode === 'fp' ? 'on' : ''}">Meine Footprints</button><button data-lm="poi" class="${listMode === 'poi' ? 'on' : ''}">⭐ Hotspots (${nearPois.length})</button></div>` : '';
+    $$('#sheetseg [data-lm]').forEach(b => b.onclick = () => { listMode = b.dataset.lm; renderList(); });
+    if (listMode === 'poi' && showPois) {
+      $('#near').innerHTML = nearPois.length ? nearPois.slice(0, 40).map(({ p, d }) => `<button class="list-item poi-item" data-poi="${esc(p.osm)}">
+          <span class="thumb">${off.poiInfo(p.type)[0]}</span>
+          <span class="txt"><b>${esc(p.name)}</b><small>${esc(off.poiInfo(p.type)[1])} · ${distTxt(d)}</small></span></button>`).join('')
+        : `<p class="hint" style="text-align:center">${pois.length ? `In diesem Kartenausschnitt sind keine Hotspots gespeichert.${areas.length ? ` ${areas.map(a => `<a href="#/karte?bereich=${a.id}" style="color:var(--accent)">${esc(a.name)}</a>`).join(' · ')}` : ''}` : '<a href="#/offline" style="color:var(--accent)">Bereich mit Sehenswürdigkeiten herunterladen</a>'}</p>`;
+      $$('#near [data-poi]').forEach(b => b.onclick = () => poiSheet(pois.find(p => p.osm === b.dataset.poi)));
+      return;
+    }
+    const near = fps.map(f => ({ f, d: geo.distanceM(c, f) })).sort((a, b) => a.d - b.d).slice(0, 25);
     $('#near').innerHTML = near.length ? near.map(({ f, d }) => `<a class="list-item" href="#/footprint/${f.id}">
         <span class="thumb" style="${f.photos[0] ? `background-image:url('${f.photos[0].url}')` : ''}">${f.photos[0] ? '' : '📍'}</span>
-        <span class="txt"><b>${esc(f.title)}</b><small>${esc(f.author?.display_name)} · ${esc(f.place_name || '')} · ${d < 1000 ? Math.round(d) + ' m' : Math.round(d / 1000) + ' km'}</small></span></a>`).join('')
-      : '<p class="hint" style="text-align:center">Noch keine Footprints mit Ort.</p>';
+        <span class="txt"><b>${esc(f.title)}</b><small>${companions ? esc(f.author?.display_name) + ' · ' : ''}${esc(f.place_name || '')} · ${distTxt(d)}</small></span></a>`).join('')
+      : `<p class="hint" style="text-align:center">Noch keine Footprints mit Ort.${pois.length ? '' : ' Tipp: Unter ⤓ lädst du Karten und Sehenswürdigkeiten für unterwegs herunter.'}</p>`;
   }
+
   map.on('zoomend moveend', draw);
   draw();
+  if (!fps.length && pois.length && listMode !== 'poi') { listMode = 'poi'; renderList(); }
+
+  $('#poitoggle').onclick = () => {
+    showPois = !showPois;
+    try { localStorage.setItem('wegspur.pois', showPois ? '1' : '0'); } catch {}
+    $('#poitoggle').classList.toggle('on', showPois);
+    if (!pois.length && showPois) toast('Noch keine Sehenswürdigkeiten gespeichert – lade über ⤓ einen Bereich herunter.', 4000);
+    if (!showPois) listMode = 'fp';
+    draw();
+  };
 
   let meMarker = null;
   $('#locate').onclick = async () => {
@@ -1627,8 +1696,145 @@ async function viewMap(ctx) {
       const p = await geo.getPosition();
       if (!meMarker) meMarker = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: '<div class="me-dot"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }), zIndexOffset: 1000 }).addTo(map);
       else meMarker.setLatLng([p.lat, p.lng]);
-      map.setView([p.lat, p.lng], 11);
+      map.setView([p.lat, p.lng], Math.max(map.getZoom(), 13));
     } catch (e) { toast(e.message); }
+  };
+}
+
+// Details zu einem Hotspot (funktioniert offline – alles ist gespeichert)
+async function poiSheet(p) {
+  if (!p) return;
+  const off = await import('./offline.js');
+  const [emoji, label] = off.poiInfo(p.type);
+  let dist = '';
+  try { const me2 = await geo.getPosition(3000); const d = geo.distanceM(me2, p); dist = d < 1000 ? `${Math.round(d)} m entfernt` : `${(d / 1000).toFixed(1).replace('.', ',')} km entfernt`; } catch {}
+  const wiki = p.wikipedia ? (() => { const [lang, ...rest] = p.wikipedia.split(':'); return `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(rest.join(':').replace(/ /g, '_'))}`; })() : '';
+  const fee = p.fee === 'no' ? 'Eintritt frei' : p.fee === 'yes' ? 'Eintritt kostenpflichtig' : '';
+  const pnl = openSheet(`<div class="poi-head"><span class="poi-big">${emoji}</span><div><h3 style="margin:0">${esc(p.name)}</h3><small class="hint">${esc(label)}${dist ? ' · ' + esc(dist) : ''}</small></div></div>
+    ${p.description ? `<p style="line-height:1.5">${esc(p.description)}</p>` : ''}
+    <div class="poi-facts">
+      ${p.address ? `<div>📮 ${esc(p.address)}</div>` : ''}
+      ${p.opening_hours ? `<div>🕒 ${esc(p.opening_hours)}</div>` : ''}
+      ${fee ? `<div>🎟️ ${esc(fee)}</div>` : ''}
+      ${p.wheelchair === 'yes' ? '<div>♿ rollstuhlgerecht</div>' : ''}
+    </div>
+    <a class="btn primary block" href="#/footprint/neu?lat=${p.lat}&lng=${p.lng}&name=${encodeURIComponent(p.name)}">📍 Hier einen Footprint posten</a>
+    <div class="row" style="margin-top:8px">
+      <a class="btn ghost" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}" target="_blank" rel="noopener">🧭 Route</a>
+      ${wiki ? `<a class="btn ghost" href="${esc(wiki)}" target="_blank" rel="noopener">📖 Wikipedia</a>` : ''}
+      ${p.website ? `<a class="btn ghost" href="${esc(p.website)}" target="_blank" rel="noopener">🌐 Website</a>` : ''}
+    </div>
+    <p class="hint" style="margin-top:10px">Daten: © OpenStreetMap-Mitwirkende. Route, Wikipedia und Website brauchen Internet.</p>`);
+  $$('a[href^="#/"]', pnl).forEach(a => a.onclick = closeSheet);
+}
+
+// ---------------------------------------------------------------------
+//  Ansicht: Offline-Karten (Bereich wählen & herunterladen)
+// ---------------------------------------------------------------------
+async function viewOffline(ctx) {
+  const off = await import('./offline.js');
+  const [areas, info] = await Promise.all([off.listAreas(), off.storageInfo()]);
+  if (!ctx.alive()) return;
+  let detail = (() => { try { return localStorage.getItem('wegspur.dlDetail') || 'streets'; } catch { return 'streets'; } })();
+  let nameTouched = false, ctrl = null;
+  view.innerHTML = `${backBar('Offline-Karten')}
+    <p class="hint" style="margin-top:-8px">Verschiebe und zoome die Karte, bis der <b>Rahmen</b> das Gebiet zeigt, das du ohne Internet brauchst.</p>
+    ${navigator.onLine === false ? '<div class="banner">Du bist gerade offline. Zum Herunterladen brauchst du Internet – am besten WLAN.</div>' : ''}
+    ${inFrame ? '<div class="banner">In der Claude-Vorschau kann nichts heruntergeladen werden. Auf deiner Seite (GitHub Pages) funktioniert es.</div>' : ''}
+    <div class="dl-map"><div id="dlmap"></div><div class="dl-frame" id="dlframe"></div></div>
+    <div class="field" style="margin-top:12px"><label>Name des Bereichs</label><input class="input" id="dlname" maxlength="60" placeholder="z. B. Amsterdam"></div>
+    <div class="field"><label>Detailstufe</label>
+      <div class="seg" id="dldetail">${Object.entries(off.DETAIL).map(([k, v]) => `<button data-d="${k}" class="${k === detail ? 'on' : ''}">${v.label}<br><small style="font-weight:400;font-size:11px">${v.hint}</small></button>`).join('')}</div></div>
+    <label class="row" style="align-items:center;margin-bottom:10px"><span>⭐ Sehenswürdigkeiten mitspeichern (Museen, Burgen, Aussichtspunkte …)</span><input type="checkbox" id="dlpois" checked style="flex:none;width:22px;height:22px"></label>
+    <div class="dl-est" id="dlest"></div>
+    <div class="pbar" id="dlbar" hidden><i style="width:0%"></i></div>
+    <button class="btn primary block" id="dlgo">⤓ Bereich herunterladen</button>
+
+    <div class="section-title">Gespeicherte Bereiche <small>${areas.length || ''}</small></div>
+    ${areas.length ? areas.map(a => `<div class="area-card">
+        <div class="area-main"><b>${esc(a.name)}</b>
+          <small>${esc(off.DETAIL[a.detail]?.label || '')} · ${a.tiles.toLocaleString('de-DE')} Kartenteile · ${fmtSize(a.bytes || 0)}${a.pois ? ` · ⭐ ${a.pois} Hotspots` : ''} · ${esc(fmtDate(a.created_at))}</small>
+          ${a.poiError ? `<small style="color:var(--accent)">Hotspots fehlen: ${esc(a.poiError)}</small>` : ''}
+          ${a.failed ? `<small style="color:var(--accent)">${a.failed} Kartenteile fehlen – einfach noch einmal herunterladen.</small>` : ''}</div>
+        <div class="area-btns"><a class="btn ghost" href="#/karte?bereich=${a.id}">Karte</a><button class="btn danger" data-delarea="${a.id}" aria-label="Löschen">🗑️</button></div>
+      </div>`).join('') : '<div class="empty"><p>Noch keine Bereiche gespeichert. Tipp: Lade die Karte zu Hause im WLAN herunter, dann hast du sie unterwegs auch ohne Netz.</p></div>'}
+    ${info ? `<p class="hint">Speicher dieser App: ${fmtSize(info.used)}${info.quota ? ` von ca. ${fmtSize(info.quota)} verfügbar` : ''}.</p>` : ''}
+    <p class="hint">Karten: © OpenStreetMap-Mitwirkende, © CARTO. Satellitenbilder dürfen nicht offline gespeichert werden. Bitte nur Gebiete laden, die du wirklich brauchst.</p>`;
+
+  const map = baseMap($('#dlmap'), { layers: false });
+  ctx.onLeave(() => { map.remove(); ctrl?.abort(); });
+  // Startausschnitt: Reise (?reise=), sonst letzter Bereich, sonst Standort/Deutschland
+  const tripId = ctx.query.get('reise');
+  let fitted = false;
+  if (tripId) {
+    const [fpsT, track] = await Promise.all([store.listFootprints({ tripId }), store.getTrack(tripId)]);
+    const pts = [...track, ...fpsT.filter(f => f.lat != null)].map(p => [p.lat, p.lng]);
+    if (pts.length) { map.fitBounds(pts, { padding: [70, 70], maxZoom: 13 }); fitted = true; }
+    const t = await store.getTrip(tripId); if (t) { $('#dlname').value = t.title; nameTouched = true; }
+  }
+  if (!fitted && areas.length) { const b = areas[0].bounds; map.fitBounds([[b.s, b.w], [b.n, b.e]]); fitted = true; }
+  if (!fitted) { map.setView([51.16, 10.45], 6); geo.getPosition(6000).then(p => { if (ctx.alive()) map.setView([p.lat, p.lng], 12); }).catch(() => {}); }
+
+  areas.forEach(a => L.rectangle([[a.bounds.s, a.bounds.w], [a.bounds.n, a.bounds.e]], { color: '#4fc3b0', weight: 2, fillOpacity: 0.08, interactive: false }).addTo(map));
+
+  function frameBounds() {
+    const fr = $('#dlframe').getBoundingClientRect(), mr = $('#dlmap').getBoundingClientRect();
+    const nw = map.containerPointToLatLng([fr.left - mr.left, fr.top - mr.top]);
+    const se = map.containerPointToLatLng([fr.right - mr.left, fr.bottom - mr.top]);
+    return { n: nw.lat, w: nw.lng, s: se.lat, e: se.lng };
+  }
+  let geoTimer = null;
+  function update() {
+    if (!ctx.alive()) return;
+    const b = frameBounds(), n = off.tileCount(b, off.DETAIL[detail].z), tooBig = n > off.MAX_TILES;
+    const km = geo.distanceM({ lat: b.n, lng: b.w }, { lat: b.n, lng: b.e }) / 1000, km2 = geo.distanceM({ lat: b.n, lng: b.w }, { lat: b.s, lng: b.w }) / 1000;
+    $('#dlest').innerHTML = `<b>${Math.round(km)} × ${Math.round(km2)} km</b> · ≈ ${n.toLocaleString('de-DE')} Kartenteile · ca. ${fmtSize(off.estimateBytes(n))}`
+      + (tooBig ? `<br><span style="color:var(--danger)">Zu groß – zoome hinein oder wähle eine geringere Detailstufe (max. ${off.MAX_TILES.toLocaleString('de-DE')}).</span>` : '');
+    $('#dlgo').disabled = tooBig && !ctrl;
+    if (!nameTouched && navigator.onLine !== false) {
+      clearTimeout(geoTimer);
+      geoTimer = setTimeout(async () => {
+        const c = map.getCenter(); const g = await geo.reverseGeocode(c.lat, c.lng);
+        if (ctx.alive() && !nameTouched && g.place_name) $('#dlname').value = g.place_name;
+      }, 700);
+    }
+  }
+  map.on('moveend zoomend', update);
+  setTimeout(update, 50);
+  $('#dlname').oninput = () => { nameTouched = true; };
+  $('#dldetail').onclick = e => {
+    const b = e.target.closest('button'); if (!b || ctrl) return;
+    detail = b.dataset.d; try { localStorage.setItem('wegspur.dlDetail', detail); } catch {}
+    $$('#dldetail button').forEach(x => x.classList.toggle('on', x === b)); update();
+  };
+  view.querySelectorAll('[data-delarea]').forEach(btn => btn.onclick = async () => {
+    const a = areas.find(x => x.id === btn.dataset.delarea);
+    if (!(await askConfirm(`Offline-Karte „${a.name}“ löschen? (Deine Reisen bleiben erhalten.)`, 'Löschen'))) return;
+    await off.deleteArea(a.id); toast('Bereich gelöscht'); route();
+  });
+  $('#dlgo').onclick = async () => {
+    if (ctrl) { ctrl.abort(); return; }
+    const b = frameBounds();
+    ctrl = new AbortController();
+    $('#dlgo').textContent = 'Abbrechen'; $('#dlgo').classList.replace('primary', 'danger'); $('#dlbar').hidden = false;
+    let wake = null; try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+    try {
+      const area = await off.downloadArea({ name: $('#dlname').value.trim() || 'Bereich', bounds: b, detail, withPois: $('#dlpois').checked }, {
+        signal: ctrl.signal,
+        onProgress: pr => {
+          if (!ctx.alive()) return;
+          $('#dlbar i').style.width = `${Math.round(pr.done / pr.total * (pr.phase === 'pois' ? 100 : 95))}%`;
+          $('#dlest').textContent = pr.phase === 'pois' ? 'Sehenswürdigkeiten werden geladen …' : `${pr.done.toLocaleString('de-DE')} von ${pr.total.toLocaleString('de-DE')} Kartenteilen · ${fmtSize(pr.bytes)}${pr.failed ? ` · ${pr.failed} fehlgeschlagen` : ''}`;
+        },
+      });
+      toast(`„${area.name}“ ist offline verfügbar${area.pois ? ` – mit ${area.pois} Hotspots` : ''}.`, 5000);
+      if (area.poiError) toast('Karte gespeichert, aber die Sehenswürdigkeiten konnten nicht geladen werden.', 5000);
+      ctrl = null; route();
+    } catch (e) {
+      toast(e.name === 'AbortError' ? 'Download abgebrochen – bereits geladene Teile bleiben erhalten.' : e.message, 5500);
+      ctrl = null;
+      if (ctx.alive()) { $('#dlgo').textContent = '⤓ Bereich herunterladen'; $('#dlgo').classList.replace('danger', 'primary'); $('#dlbar').hidden = true; update(); }
+    } finally { try { wake?.release(); } catch {} }
   };
 }
 
